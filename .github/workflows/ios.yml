@@ -17,6 +17,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Link editor core
+        run: mkdir -p ../fan_editor && cp -R fan_editor/Core ../fan_editor/Core
+
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
         with:
