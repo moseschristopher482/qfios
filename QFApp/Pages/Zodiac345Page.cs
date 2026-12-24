@@ -736,10 +736,54 @@ public class Zodiac345Page : ContentPage
 			string kind = CurrentKind;
 			_histInlineHost.Children.Clear();
 			Zodiac345HistoryPage hp = new Zodiac345HistoryPage(kind);
+			// 内嵌时把“已加入统计器/失败”等提示显示到本页状态栏；打开统计器由本页来开
+			hp.InlineNotify = delegate (string msg, bool bad)
+			{
+				try
+				{
+					_status.Text = msg ?? "";
+					_status.TextColor = bad ? Color.FromArgb("#FF3B30") : Color.FromArgb("#34C759");
+				}
+				catch { }
+			};
+			hp.InlineOpenStats = delegate { OpenStatsFromPage(); };
 			View view = hp.BuildInlineHistory(kind, 30);
 			_histInlineHost.Children.Add(view);
 		}
 		catch { }
+	}
+
+	/// <summary>打开统计器（带入历史页累计的「统计器输入.txt」）。</summary>
+	private void OpenStatsFromPage()
+	{
+		try
+		{
+			string input = "";
+			try
+			{
+				string f = System.IO.Path.Combine(Microsoft.Maui.Storage.FileSystem.AppDataDirectory, "统计器输入.txt");
+				if (System.IO.File.Exists(f)) input = System.IO.File.ReadAllText(f);
+			}
+			catch { }
+			try
+			{
+				if (string.IsNullOrEmpty(input)) input = QFApp.Services.HeCai.mvcs.model.tm_tool.MyGlobalData.Instance.InputData ?? "";
+				QFApp.Services.HeCai.mvcs.model.tm_tool.MyGlobalData.Instance.InputData = input;
+			}
+			catch { }
+			try
+			{
+				QFApp.Services.HeCai.mvcs.model.tm_tool.SettingOption.Instance.ToolMode =
+					QFApp.Services.HeCai.mvcs.model.enums.tm_tool.ToolModeEnum.统计器;
+			}
+			catch { }
+			QFApp.Pages.HeCai.HeCaiEntry.Open(this);
+		}
+		catch (Exception ex)
+		{
+			_status.Text = "打开统计器失败：" + ex.Message;
+			_status.TextColor = Color.FromArgb("#FF3B30");
+		}
 	}
 
 	/// <summary>期数框必须有值：读取中… → 最新开出期；无数据 → 无数据并禁用抓取。</summary>

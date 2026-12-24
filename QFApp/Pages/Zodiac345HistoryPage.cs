@@ -50,6 +50,9 @@ namespace QFApp.Pages
 		/// <summary>进页面只自动刷新一次，免得每次回来都联网。</summary>
 		private bool _autoRefreshed;
 
+		/// <summary>内嵌在三肖统计页时：状态提示交给宿主页显示；「打开统计器」也由宿主页来开（隐藏页没有导航栈）。</summary>
+		public Action<string, bool> InlineNotify;
+		public Action InlineOpenStats;
 		/// <summary>当前这屏的滚动容器 + 要滚到的那张卡片（进页面/抓完要把它滚进视野）。</summary>
 		private ScrollView _scroll;
 		private View _lastCard;
@@ -956,6 +959,7 @@ namespace QFApp.Pages
 			catch
 			{
 			}
+			try { if (InlineNotify != null) InlineNotify(_fetchMsg, failed); } catch { }
 		}
 
 		/// <summary>更新顶部提示文字（不重建控件，抓取后原地刷新）。</summary>
@@ -1475,7 +1479,19 @@ namespace QFApp.Pages
 				}
 				catch (Exception ex) { ShowFetch("加到统计器失败：" + ex.Message, true); }
 			};
-			v.Children.Add(cardToStats);
+			// 用户要求：「加到统计器」旁边加回「打开统计器」
+			Button cardOpenStats = SmallBtn("📊 打开统计器");
+			cardOpenStats.FontSize = 11;
+			cardOpenStats.HeightRequest = 26;
+			cardOpenStats.Padding = new Thickness(8, 0);
+			cardOpenStats.CornerRadius = 6;
+			cardOpenStats.BackgroundColor = Color.FromArgb("#EAF1FF");
+			cardOpenStats.TextColor = Color.FromArgb("#1B3A8B");
+			cardOpenStats.Clicked += async delegate { await OpenStatsAsync(); };
+			HorizontalStackLayout cardStatBtns = new HorizontalStackLayout { Spacing = 6, HorizontalOptions = LayoutOptions.End };
+			cardStatBtns.Children.Add(cardToStats);
+			cardStatBtns.Children.Add(cardOpenStats);
+			v.Children.Add(cardStatBtns);
 
 			if (forecast)
 			{
@@ -1605,7 +1621,8 @@ namespace QFApp.Pages
 			{
 				string line = raw.Trim();
 				if (line.StartsWith("[不统计]", StringComparison.Ordinal)) continue;
-				Match m = Regex.Match(line, @"^\s*[〖【\[]?\s*\d+\s*次\s*[〗】\]]?\s*[:：]\s*(.*)$");
+				// 兼容两种行：有冒号（〖3次〗:2尾）和没冒号（〖05次〗 01 02 … (共36码)，新建类型/36码走这种）
+				Match m = Regex.Match(line, @"^\s*[〖【\[]?\s*\d+\s*次\s*[〗】\]]?\s*[:：]?\s*(.*)$");
 				if (!m.Success) continue;
 				string rest = m.Groups[1].Value.Trim();
 				rest = Regex.Replace(rest, @"[（(]\s*(?:共)?\s*\d+\s*(?:码|个)?\s*[）)]\s*$", "").Trim();
@@ -1629,6 +1646,8 @@ namespace QFApp.Pages
 	{
 		try
 		{
+			// 内嵌在三肖统计页时，由宿主页打开统计器（隐藏的本页没有导航栈）
+			if (InlineOpenStats != null) { InlineOpenStats(); return; }
 			string oldInput = LoadStatsInput();
 			try { QFApp.Services.HeCai.mvcs.model.tm_tool.MyGlobalData.Instance.InputData = oldInput; } catch { }
 			try
