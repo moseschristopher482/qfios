@@ -1739,6 +1739,75 @@ public class AiPage : ContentPage
 		return null;
 	}
 
+	/// <summary>
+	/// 整理 _api 历史，保证符合 OpenAI/DeepSeek 的 tool_calls 协议：
+	/// 每条带 tool_calls 的 assistant 后面立刻跟齐每个 tool_call_id 的 tool 消息；
+	/// 缺的补占位结果；孤立的 tool 消息丢弃；tool_calls 为空/坏的降级成普通 assistant。
+	/// </summary>
+	private List<JsonObject> SanitizeApiHistory()
+	{
+		List<JsonObject> clean = new List<JsonObject>();
+		try
+		{
+			int i = 0;
+			while (i < _api.Count)
+			{
+				JsonObject m = _api[i];
+				if (m == null) { i++; continue; }
+				string role = m["role"]?.GetValue<string>() ?? "";
+				JsonArray calls = m["tool_calls"] as JsonArray;
+				if (role == "assistant" && calls != null && calls.Count > 0)
+				{
+					List<string> ids = new List<string>();
+					foreach (JsonNode c in calls)
+					{
+						string cid = c?["id"]?.GetValue<string>() ?? "";
+						if (cid.Length > 0) ids.Add(cid);
+					}
+					// 收集紧随其后的 tool 消息（可能只回了一部分）
+					Dictionary<string, JsonObject> got = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+					int j = i + 1;
+					while (j < _api.Count)
+					{
+						JsonObject tm = _api[j];
+						string tr = tm?["role"]?.GetValue<string>() ?? "";
+						if (tr != "tool") break;
+						string tid = tm?["tool_call_id"]?.GetValue<string>() ?? "";
+						if (ids.Contains(tid) && !got.ContainsKey(tid)) got[tid] = tm;
+						j++;
+					}
+					if (ids.Count == 0)
+					{
+						// 没有有效 id：不能作为 tool_calls 发出去，退化成普通 assistant 文本
+						JsonObject plain = (JsonObject)m.DeepClone();
+						plain.Remove("tool_calls");
+						clean.Add(plain);
+					}
+					else
+					{
+						clean.Add((JsonObject)m.DeepClone());
+						foreach (string id in ids)
+						{
+							JsonObject tm;
+							if (got.TryGetValue(id, out tm)) clean.Add((JsonObject)tm.DeepClone());
+							else clean.Add(new JsonObject { ["role"] = "tool", ["tool_call_id"] = id, ["content"] = "（上次工具调用结果丢失/被中断，请重新调用工具或据此继续）" });
+						}
+					}
+					i = j;   // 跳过原历史里紧随的 tool 消息（含多余/不匹配的）
+					continue;
+				}
+				if (role == "tool") { i++; continue; }   // 孤立 tool 消息直接丢弃
+				clean.Add((JsonObject)m.DeepClone());
+				i++;
+			}
+		}
+		catch
+		{
+			return new List<JsonObject>(_api);
+		}
+		return clean;
+	}
+
 	private async Task<string> ChatAsync(string key)
 	{
 		string model = string.IsNullOrWhiteSpace(_model.Text) ? "deepseek-chat" : _model.Text.Trim();
@@ -1749,7 +1818,10 @@ public class AiPage : ContentPage
 			// 实时上下文单独一条 system（在历史前、系统提示后），每次请求都是最新的
 			if (!string.IsNullOrEmpty(_ctxBlock))
 				messages.Add(new JsonObject { ["role"] = "system", ["content"] = _ctxBlock });
-			foreach (JsonObject m in _api) messages.Add(m.DeepClone());
+			// 用户遇到 400「assistant tool_calls 后缺少 tool 消息」：请求前整理对话历史，
+			// 缺的补一条占位 tool 结果、孤立的 tool 消息丢掉，保证每次请求都是合法序列。
+			List<JsonObject> safeApi = SanitizeApiHistory();
+			foreach (JsonObject m in safeApi) messages.Add(m.DeepClone());
 			JsonObject payload = new JsonObject
 			{
 				["model"] = model,
@@ -1821,11 +1893,23 @@ public class AiPage : ContentPage
 			foreach (JsonNode call in calls)
 			{
 				string id = call?["id"]?.GetValue<string>() ?? "";
-				string name = call?["function"]?["name"]?.GetValue<string>() ?? "";
-				string args = call?["function"]?["arguments"]?.GetValue<string>() ?? "{}";
-				string result = await RunToolAsync(name, args);
-				AddBubble("assistant", "🛠 调用本机「" + name + "」\n" + Trunc(result, 500));
-				_api.Add(new JsonObject { ["role"] = "tool", ["tool_call_id"] = id, ["content"] = result });
+				string name = "";
+				string args = "{}";
+				string result;
+				try
+				{
+					name = call?["function"]?["name"]?.GetValue<string>() ?? "";
+					args = call?["function"]?["arguments"]?.GetValue<string>() ?? "{}";
+					result = await RunToolAsync(name, args);
+				}
+				catch (Exception tex)
+				{
+					// 工具执行/解析出异常也必须回一条 tool 消息，否则下一次请求会 400
+					result = "工具执行失败：" + tex.GetType().Name + "：" + tex.Message;
+					try { LogSoft(tex, "工具调用 " + name); } catch { }
+				}
+				try { AddBubble("assistant", "🛠 调用本机「" + name + "」\n" + Trunc(result, 500)); } catch { }
+				_api.Add(new JsonObject { ["role"] = "tool", ["tool_call_id"] = id, ["content"] = result ?? "" });
 			}
 		}
 		return "工具调用轮次过多，已停止。";
