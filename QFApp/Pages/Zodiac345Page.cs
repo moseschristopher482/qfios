@@ -1592,9 +1592,8 @@ public class Zodiac345Page : ContentPage
 					try { ReloadInlineHistory(); } catch { }
 					if (string.IsNullOrEmpty(savedHist)) { _status.Text = "历史保存失败：写文件失败"; _status.TextColor = Color.FromArgb("#FF3B30"); }
 					else {
-						_status.Text += Zodiac345Store.LastSaveDuplicate
-							? "｜已存在相同结果，仅更新重复次数（" + Zodiac345Store.LastRepeat + "）"
-							: "｜已更新 " + r.Period + " 期结果";
+						// 用户要求：重复多少次不用提醒，静默去重即可
+						_status.Text += "｜已更新 " + r.Period + " 期结果";
 					}
 				}
 			}

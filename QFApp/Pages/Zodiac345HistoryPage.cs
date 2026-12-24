@@ -1264,8 +1264,6 @@ namespace QFApp.Pages
 			string title = period > 0
 				? "第" + QiText(e.Qi) + "期"
 				: "期号" + (string.IsNullOrEmpty(e.Qi) ? "未知" : " " + e.Qi.Trim());
-			// 重复抓取次数：同一指纹合并后显示「重复 N 次」
-			if (e.Repeat > 1) title += "　重复 " + e.Repeat + " 次";
 			// 一份存档标了类型（例如「一肖」「七尾」）就在期号前戴上，和别的类型一眼分开
 			if (!string.IsNullOrEmpty(e.Type)) title = "【" + e.Type + "】" + title;
 			if (tailKind)
