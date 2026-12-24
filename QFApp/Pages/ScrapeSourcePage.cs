@@ -112,8 +112,32 @@ public class ScrapeSourcePage : ContentPage
 		expBtn.Clicked += async delegate { await ExportRulesAsync(); };
 		Button impBtn = MakeBtn("📥 导入配置", Color.FromArgb("#E7F7EE"), Color.FromArgb("#1F7A45"));
 		impBtn.Clicked += async delegate { await ImportRulesAsync(); };
+		Button restoreBtn = MakeBtn("↺ 恢复内置默认", Color.FromArgb("#EEF2F6"), Color.FromArgb("#1F2A36"));
+		restoreBtn.HeightRequest = 34;
+		restoreBtn.FontSize = 11;
+		restoreBtn.Padding = new Thickness(8, 0);
+		restoreBtn.Clicked += async delegate
+		{
+			try
+			{
+				bool yes = await DisplayAlertAsync("恢复内置默认",
+					"把删除/禁用/改过的内置抓取源全部恢复成默认？\n自建源和抓取源配置不动。",
+					"恢复", "取消");
+				if (!yes) return;
+				string err;
+				if (ScrapeRuleStore.ResetAllBuiltin(out err))
+				{
+					ShowPageStatus("✓ 已恢复内置默认（删除/禁用的内置源都回来了）", false);
+					RebuildList();
+					ApplyAiMode();
+				}
+				else ShowPageStatus("恢复失败：" + err, true);
+			}
+			catch (Exception ex) { ShowPageStatus("恢复失败：" + ex.Message, true); }
+		};
 		expRow.Children.Add(expBtn);
 		expRow.Children.Add(impBtn);
+		expRow.Children.Add(restoreBtn);
 		root.Children.Add(expRow);
 		root.Children.Add(new Label { Text = "所有类型的抓取源只保存成一个配置文件，按天带日期：XY\\配置\\抓取源_备份_日期.json（自动备份和导出都用它，一天一个文件，方便分辨）。导入时在应用内文件列表里选对应日期的文件即可。", FontSize = 10, TextColor = Color.FromArgb("#6B7280") });
 		root.Children.Add(_pageStatus);
@@ -980,10 +1004,20 @@ public class ScrapeSourcePage : ContentPage
 
 	private async Task DeleteInfoAsync(ScrapeRuleStore.ScrapeRuleInfo info)
 	{
-		bool ok = await DisplayAlertAsync("删除来源", "删除来源「" + info.Rule.Name + "」？", "删除", "取消");
+		bool builtin = info.IsBuiltin;
+		bool ok = await DisplayAlertAsync("删除来源",
+			builtin
+				? "删除内置来源「" + info.Rule.Name + "」？\n会从列表移除；以后可用上方「↺ 恢复内置默认」找回。"
+				: "删除来源「" + info.Rule.Name + "」？\n删除后不可恢复。",
+			"删除", "取消");
 		if (!ok) return;
 		string error;
-		if (ScrapeRuleStore.Remove(info.Rule.Id, out error))
+		// 内置源（含改过的/已禁用的）之前只改 enabled，列表里还在 → 看起来“删除不了”；
+		// 现在删除内置源 = 写 hiddenSources 从列表隐藏，可恢复。
+		bool done = builtin
+			? ScrapeRuleStore.HideSource(info.Rule.Id, out error)
+			: ScrapeRuleStore.Remove(info.Rule.Id, out error);
+		if (done)
 		{
 			ShowPageStatus("✓ 已删除：" + info.Rule.Name, false);
 			if (_editingId == info.Rule.Id) _form.IsVisible = false;

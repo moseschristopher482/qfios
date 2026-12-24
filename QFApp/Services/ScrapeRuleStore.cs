@@ -319,7 +319,9 @@ public static class ScrapeRuleStore
 			{
 				List<ScrapeRuleEntry> entries = ReadEntries(true);
 				RemoveEntry(entries, id);
-				WriteEntries(entries);
+				List<string> hiddenSrc = ReadHiddenSources();
+				hiddenSrc.Remove(id);
+				WriteAll(entries, ReadHiddenKinds(), hiddenSrc);
 				_cache = null;
 				LastError = "";
 			}
@@ -470,6 +472,8 @@ public static class ScrapeRuleStore
 		public List<ScrapeRuleEntry> Rules { get; set; } = new List<ScrapeRuleEntry>();
 		/// <summary>被用户整类删除的类型名（内置类型也靠这个隐藏，不写死代码）。</summary>
 		public List<string> HiddenKinds { get; set; } = new List<string>();
+		/// <summary>被用户单条删除的内置源 Id（删除=从列表隐藏，可用「恢复内置默认」找回）。</summary>
+		public List<string> HiddenSources { get; set; } = new List<string>();
 	}
 
 	/// <summary>
@@ -575,6 +579,14 @@ public static class ScrapeRuleStore
 				list.RemoveAll(x => x != null && x.Rule != null && !string.IsNullOrEmpty(x.Rule.Kind) && hidden.Contains(x.Rule.Kind.Trim()));
 		}
 		catch { }
+		// 用户单条删除过的内置源（hiddenSources）也不出现
+		try
+		{
+			List<string> hiddenSrc = ReadHiddenSources();
+			if (hiddenSrc.Count > 0)
+				list.RemoveAll(x => x != null && x.Rule != null && hiddenSrc.Contains(x.Rule.Id));
+		}
+		catch { }
 		return list;
 	}
 
@@ -599,6 +611,87 @@ public static class ScrapeRuleStore
 		}
 		catch { }
 		return list;
+	}
+
+	/// <summary>读取 抓取源.json 里的 hiddenSources（被单条删除的内置源 Id）。</summary>
+	private static List<string> ReadHiddenSources()
+	{
+		List<string> list = new List<string>();
+		try
+		{
+			string path = FilePath;
+			if (!File.Exists(path)) return list;
+			string json = File.ReadAllText(path, Encoding.UTF8);
+			ScrapeRuleFile f = JsonSerializer.Deserialize<ScrapeRuleFile>(json, JsonOpt);
+			if (f != null && f.HiddenSources != null)
+			{
+				foreach (string k in f.HiddenSources)
+				{
+					string kk = (k ?? "").Trim();
+					if (kk.Length > 0 && !list.Contains(kk)) list.Add(kk);
+				}
+			}
+		}
+		catch { }
+		return list;
+	}
+
+	/// <summary>删除一条内置源：从列表隐藏（写 hiddenSources，并清掉它的覆盖项），可用「恢复内置默认」找回。</summary>
+	public static bool HideSource(string id, out string error)
+	{
+		error = "";
+		if (string.IsNullOrEmpty(id)) { error = "Id 为空。"; return false; }
+		lock (Gate)
+		{
+			try
+			{
+				List<string> hidden = ReadHiddenSources();
+				if (!hidden.Contains(id)) hidden.Add(id);
+				List<ScrapeRuleEntry> entries = ReadEntries(true);
+				RemoveEntry(entries, id);
+				WriteAll(entries, ReadHiddenKinds(), hidden);
+				_cache = null;
+				LastError = "";
+			}
+			catch (Exception ex)
+			{
+				error = "保存失败：" + ex.Message;
+				LastError = error;
+				return false;
+			}
+		}
+		RaiseChanged();
+		return true;
+	}
+
+	/// <summary>恢复内置默认：清掉所有内置隐藏（hiddenKinds / hiddenSources）和内置覆盖项；自建源保留。</summary>
+	public static bool ResetAllBuiltin(out string error)
+	{
+		error = "";
+		lock (Gate)
+		{
+			try
+			{
+				List<ScrapeRuleEntry> entries = ReadEntries(true);
+				List<string> builtinIds = new List<string>();
+				foreach (ScrapeRule b in ScrapeRule.Builtin())
+				{
+					if (b != null && !string.IsNullOrEmpty(b.Id)) builtinIds.Add(b.Id);
+				}
+				entries.RemoveAll(x => x != null && builtinIds.Contains(x.Id));
+				WriteAll(entries, new List<string>(), new List<string>());
+				_cache = null;
+				LastError = "";
+			}
+			catch (Exception ex)
+			{
+				error = "保存失败：" + ex.Message;
+				LastError = error;
+				return false;
+			}
+		}
+		RaiseChanged();
+		return true;
 	}
 
 	/// <summary>把某个类型整类隐藏（删除类型用；内置类型也生效，写入 hiddenKinds）。</summary>
@@ -644,6 +737,11 @@ public static class ScrapeRuleStore
 
 	private static void WriteEntriesWithHidden(List<ScrapeRuleEntry> entries, List<string> hidden)
 	{
+		WriteAll(entries, hidden ?? new List<string>(), ReadHiddenSources());
+	}
+
+	private static void WriteAll(List<ScrapeRuleEntry> entries, List<string> hiddenKinds, List<string> hiddenSources)
+	{
 		string path = FilePath;
 		string dir = Path.GetDirectoryName(path);
 		if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
@@ -651,7 +749,8 @@ public static class ScrapeRuleStore
 		{
 			Version = Version,
 			Rules = entries ?? new List<ScrapeRuleEntry>(),
-			HiddenKinds = hidden ?? new List<string>()
+			HiddenKinds = hiddenKinds ?? new List<string>(),
+			HiddenSources = hiddenSources ?? new List<string>()
 		};
 		File.WriteAllText(path, JsonSerializer.Serialize(f, JsonOpt), new UTF8Encoding(false));
 		AutoBackup();
@@ -691,7 +790,8 @@ public static class ScrapeRuleStore
 		{
 			Version = Version,
 			Rules = entries ?? new List<ScrapeRuleEntry>(),
-			HiddenKinds = ReadHiddenKinds()
+			HiddenKinds = ReadHiddenKinds(),
+			HiddenSources = ReadHiddenSources()
 		};
 		File.WriteAllText(path, JsonSerializer.Serialize(f, JsonOpt), new UTF8Encoding(false));
 		AutoBackup();
