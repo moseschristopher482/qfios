@@ -8,7 +8,7 @@ using QFApp.Services;
 namespace QFApp;
 
 /// <summary>
-/// 底部三个页签（照数据大师）：数据大师 / 文件 / 关于。
+/// 底部页签：AI数据大师 / 文件 / AI / 关于。
 /// 「文件」放中间，方便管理 .fan 方案文件。
 /// </summary>
 public class MainTabs : TabbedPage
@@ -23,8 +23,6 @@ public class MainTabs : TabbedPage
 
 		Children.Add(Nav(new HomePage(), "AI数据大师", "🏠"));
 		Children.Add(Nav(new FilesPage(), "文件", "📁"));
-		// 用户要求：内置浏览器放到下面页签、文件旁边
-		Children.Add(Nav(new WebClickPage(), "浏览器", "🌐"));
 		NavigationPage aiNav = Nav(new AiPage(), "AI", "🤖");
 		try { aiNav.IconImageSource = ImageSource.FromFile("ai_alien.png"); } catch { }
 		Children.Add(aiNav);

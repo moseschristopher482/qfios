@@ -67,14 +67,6 @@ public static class DrawRepo
 		},
 		new DrawType
 		{
-			Name = "老澳门私",
-			Asset = "qf/q00014.txt",
-			Remote = "https://raw.githubusercontent.com/xiaobosjds/qfios-dl/main/q00014.txt",
-			FetchUrl = "https://wuweicb9.com/kj/CBAMHK1.txt",
-		},
-		// 用户要求：CC六合彩（cccpw CBCC1DHK），每天 11:00 一期；期号用官网 officialissue（20261222 这种 8 位）
-		new DrawType
-		{
 			Name = "CC六合彩",
 			Asset = "qf/q00021.txt",
 			FetchUrl = "https://cccpw.cc/api/result?cbid=CBCC1DHK&page=1",
@@ -92,17 +84,7 @@ public static class DrawRepo
 			Remote = "https://raw.githubusercontent.com/xiaobosjds/qfios-dl/main/q00018.txt",
 			FetchUrl = "https://wuweicb9.com/kj/CBTWHK1.txt",
 		},
-		// 用户要求：5分彩换成「台湾宾果六合彩」（cccpw CBBINGOHK），5 分钟一期；
-		// 每天 06:59~23:54 共 203 期；期号用官网 officialissue（如 115072268 这种 9 位），数据由 /api/result?cbid=CBBINGOHK 转换。
-		new DrawType
-		{
-			Name = "台湾宾果六合彩",
-			Asset = "qf/q00019.txt",
-			FetchUrl = "https://cccpw.cc/api/result?cbid=CBBINGOHK&page=1",
-			IsCcPw = true,
-			IsBingo = true,
-			AutoRefreshSeconds = 270,   // 4分30秒自动刷新
-		},
+
 	};
 
 	private static string CustomFile

@@ -14,8 +14,6 @@ public class HomePage : ContentPage
 {
 	private readonly VerticalStackLayout _drawSlots = new VerticalStackLayout { Spacing = 0 };
 	private Button _switchBtn;
-	private Button _bingoQuick;
-	private Button _cc6Quick;
 	private readonly System.Collections.Generic.List<Button> _typeBtns = new System.Collections.Generic.List<Button>();
 	private IDispatcherTimer _autoTimer;
 	/// <summary>「数据：第 344 期（今日 21:36 更新）」——一行文字，不是弹窗。</summary>
@@ -321,16 +319,6 @@ public class HomePage : ContentPage
 		RefreshStatusText();
 		RefreshTypeButtons();
 		if (_switchBtn != null) _switchBtn.Text = DrawRepo.Cur.Name + "  ⇄";
-		if (_bingoQuick != null)
-		{
-			int bi = DrawRepo.Types.FindIndex(t => t.IsBingo);
-			_bingoQuick.Text = DrawRepo.Current == bi ? "🎯 宾果（当前）" : "🎯 宾果";
-		}
-		if (_cc6Quick != null)
-		{
-			int ci = DrawRepo.Types.FindIndex(t => t.Name == "CC六合彩");
-			_cc6Quick.Text = DrawRepo.Current == ci ? "CC六合（当前）" : "CC六合";
-		}
 		RestartAutoRefresh();
 	}
 
