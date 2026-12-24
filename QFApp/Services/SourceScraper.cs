@@ -354,7 +354,8 @@ public static class SourceScraper
 							}
 							if (attempt == 1) { retried = true; progress?.Report("来源 " + (idx + 1) + "/" + rules.Count + "：" + rule.Name + "（重试 1 次）"); }
 						}
-						if (sr == null) sr = new SourceResult { Error = why.Length > 0 ? why : "抓取失败" };
+						// 用户反馈：抓不到时失败清单里没有网址 —— 超时/异常时 sr 是 null，补出来的 SourceResult 要把来源名和网址带上
+						if (sr == null) sr = new SourceResult { Name = rule.Name ?? "", Kind = rule.Kind ?? "", Url = rule.Url ?? "", Error = why.Length > 0 ? why : "抓取失败" };
 						// 一肖/二肖/平特肖：每人每期只留一条（UI 抓取路径也必须收口）
 						CollapseZodiacRows(sr, rule.Kind);
 						slots[idx] = sr;

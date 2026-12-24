@@ -9,10 +9,10 @@ namespace QFApp.Services
 	public static class BuildInfo
 	{
 		/// <summary>产品版本号。</summary>
-		public const string AppVersion = "1.0.97";
+		public const string AppVersion = "1.0.98";
 
 		/// <summary>引擎构建号（打包时间），例如 ENG-2026-12-13-0031。</summary>
-		public const string EngineBuild = "ENG-2026-12-23-0125";
+		public const string EngineBuild = "ENG-2026-12-24-0125";
 
 		/// <summary>打包日期文本。</summary>
 		public const string BuildDate = "2026-12-18";
