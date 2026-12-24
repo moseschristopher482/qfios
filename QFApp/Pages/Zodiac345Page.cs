@@ -279,87 +279,19 @@ public class Zodiac345Page : ContentPage
 		_calcCard.Interrupted += delegate { try { _cts?.Cancel(); } catch { } };
 		root.Children.Add(_calcCard);
 
-		// 历史统计（含开奖特肖对照）
-		// 历史特码统计：填 N 期，按最新开出往前数，统计特码生肖/尾数/号码（重点是 0 次和 1 次）
-		Grid histSpec = new() { ColumnSpacing = 6 };
-		histSpec.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		histSpec.ColumnDefinitions.Add(new ColumnDefinition { Width = 64 });
-		histSpec.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		histSpec.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		histSpec.Add(new Label { Text = "历史特码", FontSize = 12, TextColor = Color.FromArgb("#6B7280"), VerticalOptions = LayoutOptions.Center }, 0, 0);
-		Entry specN = new() { Text = "30", FontSize = 12, Keyboard = Keyboard.Numeric, HeightRequest = 34, HorizontalTextAlignment = TextAlignment.Center };
-		try { specN.TextColor = Color.FromArgb("#1F2A36"); } catch { }
-		histSpec.Add(specN, 1, 0);
-		histSpec.Add(new Label { Text = "期", FontSize = 12, TextColor = Color.FromArgb("#6B7280"), VerticalOptions = LayoutOptions.Center }, 2, 0);
-		// 历史特码/生肖 两种统计选项
-		string specMode = "特码";
-		Button modeTema = new() { Text = "特码", FontSize = 12, CornerRadius = 8, HeightRequest = 30, Padding = new Thickness(10, 0), BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White };
-		Button modeZodiac = new() { Text = "生肖", FontSize = 12, CornerRadius = 8, HeightRequest = 30, Padding = new Thickness(10, 0), BackgroundColor = Color.FromArgb("#EAF1FF"), TextColor = Color.FromArgb("#1B3A8B") };
-		modeTema.Clicked += delegate
-		{
-			specMode = "特码";
-			modeTema.BackgroundColor = Color.FromArgb("#2F6BFF"); modeTema.TextColor = Colors.White;
-			modeZodiac.BackgroundColor = Color.FromArgb("#EAF1FF"); modeZodiac.TextColor = Color.FromArgb("#1B3A8B");
-			_status.Text = "已选：统计历史特码";
-			_status.TextColor = Color.FromArgb("#6B7280");
-		};
-		modeZodiac.Clicked += delegate
-		{
-			specMode = "生肖";
-			modeZodiac.BackgroundColor = Color.FromArgb("#2F6BFF"); modeZodiac.TextColor = Colors.White;
-			modeTema.BackgroundColor = Color.FromArgb("#EAF1FF"); modeTema.TextColor = Color.FromArgb("#1B3A8B");
-			_status.Text = "已选：统计历史生肖";
-			_status.TextColor = Color.FromArgb("#6B7280");
-		};
-		Button specGo = new() { Text = "统计历史特码", FontSize = 12, CornerRadius = 8, HeightRequest = 32, BackgroundColor = Color.FromArgb("#EAF1FF"), TextColor = Color.FromArgb("#1B3A8B"), HorizontalOptions = LayoutOptions.Start };
-		specGo.Clicked += delegate
-		{
-			try
-			{
-				int n;
-				if (!int.TryParse((specN.Text ?? "").Trim(), out n) || n < 1) n = 30;
-				if (n > 500) n = 500;
-				QFApp.Services.HistorySpecialStat.Result r = QFApp.Services.HistorySpecialStat.Build(QFApp.Services.DrawStore.Rows, n, specMode);
-				if (r.Periods == 0) { _status.Text = "开奖库里没有可用的特码"; _status.TextColor = Color.FromArgb("#FF3B30"); return; }
-				_out.Text = string.Join("\n", r.Lines);
-				try { QFApp.Services.Zodiac345Store.SaveCustom("历史特码", r.ToPeriod, string.Join("\n", r.Lines)); } catch { }
-				_status.Text = "✓ 已统计近 " + r.Periods + " 期特码（" + r.FromPeriod + "→" + r.ToPeriod + "），已存入历史";
-				_status.TextColor = Color.FromArgb("#34C759");
-			}
-			catch (Exception ex) { _status.Text = "统计失败：" + ex.Message; _status.TextColor = Color.FromArgb("#FF3B30"); }
-		};
-		histSpec.Add(specGo, 3, 0);
-		root.Children.Add(histSpec);
-		// 两个选项：特码 / 生肖（决定「统计历史特码」列出的开奖值和统计分组）
-		HorizontalStackLayout specModeRow = new() { Spacing = 6 };
-		specModeRow.Children.Add(modeTema);
-		specModeRow.Children.Add(modeZodiac);
-		root.Children.Add(specModeRow);
-		// 常用期数快捷：30期 / 50期
-		HorizontalStackLayout specQuickRow = new() { Spacing = 6 };
-		Button q30 = new() { Text = "30期", FontSize = 12, CornerRadius = 8, HeightRequest = 30, Padding = new Thickness(10, 0), BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
-		Button q50 = new() { Text = "50期", FontSize = 12, CornerRadius = 8, HeightRequest = 30, Padding = new Thickness(10, 0), BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
-		q30.Clicked += delegate { specN.Text = "30"; };
-		q50.Clicked += delegate { specN.Text = "50"; };
-		specQuickRow.Children.Add(q30);
-		specQuickRow.Children.Add(q50);
-		root.Children.Add(specQuickRow);
-		Button hist = new() { Text = "📜 历史统计（看特肖有没有中）", FontSize = 12, CornerRadius = 8, HeightRequest = 32, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
-		hist.Clicked += async delegate
-		{
-			try { await Navigation.PushAsync(new Zodiac345HistoryPage(CurrentKind)); }
-			catch
-			{
-				try { await Navigation.PushModalAsync(QFApp.Services.UiPerf.Modal(new NavigationPage(new Zodiac345HistoryPage(CurrentKind)))); } catch { }
-			}
-		};
-		root.Children.Add(hist);
+
 
 		// 用户要求：删掉「三肖 / 删编号 / 删除 / 恢复」这一整行（界面太空、用不上）
 
 		// 失败来源面板：放到结果上方，网址旁边直接有「📋 复制网址」按钮（点网址本身也能复制）
 		_failPanel = new VerticalStackLayout { Spacing = 6, IsVisible = false };
 		root.Children.Add(_failPanel);
+		// 用户要求：没结果时不要留一大块白框；有抓取结果/提示时自动显示
+		_out.IsVisible = false;
+		_out.TextChanged += delegate
+		{
+			try { _out.IsVisible = !string.IsNullOrWhiteSpace(_out.Text); } catch { }
+		};
 		root.Children.Add(_out);
 
 		// 用户要求：结果框下面直接显示历史记录（不用再点进历史页）；未开奖的预测期标红
