@@ -103,15 +103,6 @@ public static class DrawRepo
 			IsBingo = true,
 			AutoRefreshSeconds = 270,   // 4分30秒自动刷新
 		},
-		// 澳门5分六合彩（cccpw CBMO5HK）：也是 5 分钟一期；期号显示 202612230006 这种 12 位；数据 q00020
-		new DrawType
-		{
-			Name = "澳门5分六合彩",
-			Asset = "qf/q00020.txt",
-			FetchUrl = "https://cccpw.cc/api/result?cbid=CBMO5HK&page=1",
-			IsCcPw = true,
-			AutoRefreshSeconds = 270,   // 4分30秒自动刷新
-		},
 	};
 
 	private static string CustomFile

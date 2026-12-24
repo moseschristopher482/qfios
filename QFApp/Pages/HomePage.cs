@@ -15,7 +15,6 @@ public class HomePage : ContentPage
 	private readonly VerticalStackLayout _drawSlots = new VerticalStackLayout { Spacing = 0 };
 	private Button _switchBtn;
 	private Button _bingoQuick;
-	private Button _mo5Quick;
 	private Button _cc6Quick;
 	private readonly System.Collections.Generic.List<Button> _typeBtns = new System.Collections.Generic.List<Button>();
 	private IDispatcherTimer _autoTimer;
@@ -326,11 +325,6 @@ public class HomePage : ContentPage
 		{
 			int bi = DrawRepo.Types.FindIndex(t => t.IsBingo);
 			_bingoQuick.Text = DrawRepo.Current == bi ? "🎯 宾果（当前）" : "🎯 宾果";
-		}
-		if (_mo5Quick != null)
-		{
-			int mi = DrawRepo.Types.FindIndex(t => t.Name == "澳门5分六合彩");
-			_mo5Quick.Text = DrawRepo.Current == mi ? "🇲🇴 澳5分（当前）" : "🇲🇴 澳5分";
 		}
 		if (_cc6Quick != null)
 		{
