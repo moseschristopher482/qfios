@@ -217,7 +217,7 @@ public class ScrapeSourcePage : ContentPage
 			StrokeShape = new RoundRectangle { CornerRadius = 9 },
 			Padding = new Thickness(10, 8)
 		};
-		string help = "填网址即可，AI 自动识别；也可手动填正则";
+		string help = "填网址即可，规则由 AI 自动识别（正则/请求头/Cookie 不用手填）";
 		card.Content = new Label { Text = help, FontSize = 10, TextColor = Color.FromArgb("#35506F"), LineBreakMode = LineBreakMode.WordWrap };
 		return card;
 	}
@@ -254,33 +254,11 @@ public class ScrapeSourcePage : ContentPage
 
 		v.Children.Add(new Label
 		{
-			Text = "下面三项是高级字段：只填网址时按「单页」抓；网址是列表页时必须填列表正则。",
+			Text = "上面的网址填好后，点「🤖 AI 匹配」自动识别；正则 / 请求头 / Cookie 都由 AI 生成，不用手填。",
 			FontSize = 10,
 			TextColor = SubColor,
 			LineBreakMode = LineBreakMode.WordWrap
 		});
-		v.Children.Add(FieldLabel("列表正则（可选，命名组 url/title/period）"));
-		v.Children.Add(_listPattern);
-		v.Children.Add(FieldLabel("正文正则（必填，命名组 value）"));
-		v.Children.Add(_itemPattern);
-		v.Children.Add(FieldLabel("正文截取（可选，1 个括号分组）"));
-		v.Children.Add(_contentPattern);
-		v.Children.Add(FieldLabel("标记关键词（可选，多个用 | 分隔）"));
-		v.Children.Add(_marker);
-
-		Grid req = new Grid { ColumnSpacing = 6 };
-		req.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		req.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		VerticalStackLayout left = new VerticalStackLayout { Spacing = 3 };
-		left.Children.Add(FieldLabel("请求头（一行一个）"));
-		left.Children.Add(_headers);
-		req.Add(left, 0, 0);
-		VerticalStackLayout right = new VerticalStackLayout { Spacing = 3 };
-		right.Children.Add(FieldLabel("Cookie"));
-		right.Children.Add(_cookies);
-		req.Add(right, 1, 0);
-		v.Children.Add(req);
-
 		Grid opt = new Grid { ColumnSpacing = 8 };
 		opt.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		opt.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
@@ -890,6 +868,30 @@ public class ScrapeSourcePage : ContentPage
 
 	private async Task SaveFormAsync()
 	{
+		// 手动字段已由 AI 接管：没正则时先按类型用内置模板补；还空着就自动跑一次 AI 识别
+		try
+		{
+			FillKindTemplateIfEmpty();
+			if (string.IsNullOrWhiteSpace(_itemPattern.Text))
+			{
+				string u = (_url.Text ?? "").Trim();
+				if (ScrapeRuleAi.ApiKey.Length > 0 && u.Length > 0 && !_aiBusy)
+				{
+					ShowFormStatus("正在让 AI 自动匹配规则…", false);
+					_aiUrl.Text = u;
+					if (string.IsNullOrWhiteSpace((_aiWant.Text ?? "").Trim()))
+						_aiWant.Text = (((_kind.Text ?? "").Trim()) + " " + ((_name.Text ?? "").Trim())).Trim();
+					await GenerateAiAsync(false);
+					FillKindTemplateIfEmpty();
+				}
+				if (string.IsNullOrWhiteSpace(_itemPattern.Text))
+				{
+					ShowFormStatus("还没匹配到规则：请先关掉表单，点上方「🤖 AI 匹配」识别一下再保存。", true);
+					return;
+				}
+			}
+		}
+		catch { }
 		ScrapeRule r = BuildRuleFromForm();
 		string error;
 		bool ok = _editingId.Length == 0
@@ -1114,9 +1116,8 @@ public class ScrapeSourcePage : ContentPage
 		_aiRefreshBtn.IsVisible = true;
 		if (!hasKey)
 		{
-			SetAiStatus("没有读到 DeepSeek API Key（AI 页面里填的 ai_key）。"
-				+ "把网页源码粘到下面，点「📋 用粘贴的 HTML 手动配」，再填正文正则，用「🧪 测试这条规则」验证；"
-				+ "填好 Key 后这里会自动变成「让 AI 帮我配」。", false);
+			SetAiStatus("没有读到 DeepSeek API Key（到 AI 页面填 ai_key 后即可自动识别）。"
+				+ "填好 Key 后这里会自动变成「让 AI 帮我配」，点一下就能自动生成规则并测试。", false);
 		}
 		else if (!_aiPanel.IsVisible)
 		{
