@@ -164,10 +164,10 @@ public class HomePage : ContentPage
 			StrokeThickness = 0,
 			StrokeShape = new RoundRectangle { CornerRadius = Theme.RadiusCard },
 			Margin = new Thickness(Theme.PagePadding, 0, Theme.PagePadding, 4),
-			Padding = new Thickness(10, 10)
+			Padding = new Thickness(10, 8)
 		};
 
-		VerticalStackLayout col = new VerticalStackLayout { Spacing = 8 };
+		VerticalStackLayout col = new VerticalStackLayout { Spacing = 4 };
 
 		// 彩种：平时只显示当前一个，点一下才切换
 		Button switchBtn = new Button
@@ -229,34 +229,7 @@ public class HomePage : ContentPage
 			else _ = DisplayAlert("已切到离线", "不会再联网更新，查询/验证/方案都用本地缓存和包内数据计算。", "好");
 		};
 
-		// 左边两个按钮，右边生肖图标：用 Grid 的 Star + Auto 两列，图标才能贴住卡片右边缘
-		Grid topRow = new Grid
-		{
-			ColumnSpacing = 8,
-			ColumnDefinitions =
-			{
-				new ColumnDefinition { Width = GridLength.Star },
-				new ColumnDefinition { Width = GridLength.Auto }
-			}
-		};
-		HorizontalStackLayout topLeft = new HorizontalStackLayout { Spacing = 8, VerticalOptions = LayoutOptions.Center };
-		// 用户要求：加了下拉刷新后，去掉「⟳ 更新到最新」按钮
-		// topLeft.Children.Add(refresh);
-		// 按用户要求：主页不再显示「离线」切换按钮，默认走在线
-		// topLeft.Children.Add(modeBtn);
-		topRow.Add(topLeft, 0, 0);
-		// 当年生肖图标（随年份自动变：2026 马、2027 羊…），靠右对齐
-		try
-		{
-			View zodiac = QFApp.Services.ZodiacIcon.Chip(QFApp.Services.ZodiacIcon.CurrentYear(),
-				Color.FromArgb("#2E9E7E"), Colors.White);
-			zodiac.HorizontalOptions = LayoutOptions.End;
-			topRow.Add(zodiac, 1, 0);
-		}
-		catch
-		{
-		}
-		col.Children.Add(topRow);
+
 
 		// 用户要求：顶部的「彩种 · 最新 … 期 · 总分 … · 基准 … → 算 … 期」不显示了，只留号码球
 		_drawTitle.TextColor = Color.FromArgb("#CFE7DE");
@@ -639,13 +612,23 @@ public class HomePage : ContentPage
 		_drawSlots.Children.Clear();
 		// 只显示最新一期
 		Draw d1 = rows[rows.Count - 1];
-		HorizontalStackLayout line = new HorizontalStackLayout { Spacing = 2 };
+		HorizontalStackLayout line = new HorizontalStackLayout { Spacing = 1 };
+		// 用户要求：当年生肖图放到期号前面，整体更紧凑
+		try
+		{
+			View zchip = QFApp.Services.ZodiacIcon.Chip(QFApp.Services.ZodiacIcon.CurrentYear(),
+				Color.FromArgb("#27896C"), Colors.White, 30);
+			zchip.VerticalOptions = LayoutOptions.Center;
+			zchip.Margin = new Thickness(0, 0, 3, 0);
+			line.Children.Add(zchip);
+		}
+		catch { }
 		line.Children.Add(new Label
 		{
 			Text = DrawText.Period(d1) + "期",
-			FontSize = 11,
+			FontSize = 10.5,
 			TextColor = Color.FromArgb("#CFE7DE"),
-			WidthRequest = 50,
+			WidthRequest = 38,
 			VerticalOptions = LayoutOptions.Center
 		});
 		int ballCount = d1.BallCount > 0 ? d1.BallCount : 7;
@@ -657,10 +640,10 @@ public class HomePage : ContentPage
 				line.Children.Add(new Label
 				{
 					Text = "+",
-					FontSize = 16,
+					FontSize = 14,
 					TextColor = Color.FromArgb("#9AA6B2"),
 					VerticalOptions = LayoutOptions.Center,
-					Margin = new Thickness(4, 0, 4, 0)
+					Margin = new Thickness(2, 0, 2, 0)
 				});
 			}
 			line.Children.Add(BallWithZodiac(d1.Balls[i], ballCount == 7 && i == 6));
@@ -691,21 +674,21 @@ public class HomePage : ContentPage
 	/// <summary>大号号码球：球体 + 下方生肖。</summary>
 	private View BallWithZodiac(int n, bool special)
 	{
-		VerticalStackLayout box = new VerticalStackLayout { Spacing = 2, WidthRequest = 38 };
+		VerticalStackLayout box = new VerticalStackLayout { Spacing = 1, WidthRequest = 34 };
 		Border b = new Border
 		{
 			BackgroundColor = BallColor(n),
 			Stroke = special ? Color.FromArgb("#FFD60A") : Color.FromArgb("#FFFFFF"),
 			StrokeThickness = special ? 2 : 1,
-			StrokeShape = new RoundRectangle { CornerRadius = 16 },
-			WidthRequest = 32,
-			HeightRequest = 32,
+			StrokeShape = new RoundRectangle { CornerRadius = 15 },
+			WidthRequest = 30,
+			HeightRequest = 30,
 			HorizontalOptions = LayoutOptions.Center
 		};
 		b.Content = new Label
 		{
 			Text = n.ToString("00"),
-			FontSize = 13,
+			FontSize = 12,
 			FontAttributes = FontAttributes.Bold,
 			TextColor = Colors.White,
 			HorizontalOptions = LayoutOptions.Center,
