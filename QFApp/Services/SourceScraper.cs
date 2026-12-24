@@ -567,6 +567,13 @@ public static class SourceScraper
 				StatRow first = null;
 				bool allNumeric = true;
 				bool multi = false;
+				bool periodLike = false;
+				foreach (StatRow r in g)
+				{
+					if (ScrapeRuleAi.IsPeriodLikeValue(r.Value, r.Period)) periodLike = true;
+				}
+				// 抓到期号的行不要合并（合并会把 336 拆成 33 06，反而绕过“值是期号”检查）→ 原样留给上层判失败
+				if (periodLike) continue;
 				foreach (StatRow r in g)
 				{
 					if (first == null) first = r;

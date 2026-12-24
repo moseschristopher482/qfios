@@ -80,6 +80,8 @@ public class ScrapeSourcePage : ContentPage
 	private readonly Editor _aiChat = new Editor { Placeholder = "和 AI 说哪里不对、继续改，例如：要抓36码的具体号码，不是期号", FontSize = 11, HeightRequest = 46, BackgroundColor = Color.FromArgb("#F7F9FC"), AutoSize = EditorAutoSizeOption.Disabled };
 	private readonly Button _aiChatBtn = new Button { Text = "💬 继续和 AI 说", FontSize = 11, HeightRequest = 32, CornerRadius = 8, BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White, Padding = new Thickness(8, 0) };
 	private readonly Button _aiMainAiBtn = new Button { Text = "🤖 去 AI 助手聊", FontSize = 11, HeightRequest = 32, CornerRadius = 8, BackgroundColor = Color.FromArgb("#EAF1FF"), TextColor = Color.FromArgb("#1B3A8B"), Padding = new Thickness(8, 0) };
+	private ScrapeAgent _scrapeAgent;
+	private string _aiFeedback = "";
 	private readonly Button _aiGenerateBtn = new Button { Text = "🚀 开始识别", FontSize = 12, HeightRequest = 34, CornerRadius = 8, BackgroundColor = Accent, TextColor = Colors.White };
 	private readonly Button _aiRetryBtn = new Button { Text = "🔁 让 AI 再试一次", FontSize = 11, HeightRequest = 32, CornerRadius = 8, BackgroundColor = Color.FromArgb("#EAF1FF"), TextColor = Color.FromArgb("#1B3A8B"), IsVisible = false };
 	private readonly Button _aiWebViewBtn = new Button { Text = "🌐 内置浏览器读取", FontSize = 11, HeightRequest = 32, CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor };
@@ -372,8 +374,8 @@ public class ScrapeSourcePage : ContentPage
 		_aiPanel.Spacing = 6;
 		_aiPanel.Children.Add(new Label
 		{
-			Text = "填网址和「要抓什么」，AI 会自动抓网页、生成规则、逐条测试，测通后自动保存并生效（不用手动点保存）。"
-				+ "如果它抓错了（比如只抓到期号、没抓到具体号码），它还会自动重试一次；也可以直接在下面跟它说哪里不对，或点「🤖 去 AI 助手聊」多轮聊着改。没填 API Key 时可粘网页源码手动配。",
+			Text = "填网址和「要抓什么」，AI 会像工程师一样干活：先看真实网页 → 写规则 → 用本机抓取引擎真跑测试 → 看真实抓到的期号=值 → 抓到期号/抓不全就自己改 → 测通后自动保存并生效（不用手动点保存）。"
+				+ "你也可以在下面继续跟它说哪里不对（比如：要抓36码的具体号码，不是期号），它会带着反馈继续改；或点「🤖 去 AI 助手聊」多轮聊着改。没填 API Key 时可粘网页源码手动配。",
 			FontSize = 10,
 			TextColor = SubColor,
 			LineBreakMode = LineBreakMode.WordWrap
@@ -1203,7 +1205,7 @@ public class ScrapeSourcePage : ContentPage
 		if (ScrapeRuleAi.ApiKey.Length == 0)
 		{
 			ApplyAiMode();
-			SetAiStatus("请先在 AI 页面填写 DeepSeek API Key。", true);
+			SetAiStatus("请先在 AI 页面填写 DeepSeek API Key（抓取页 AI 和主页 AI 共用同一个 Key）。", true);
 			return;
 		}
 		string url = AiUrl();
@@ -1218,136 +1220,40 @@ public class ScrapeSourcePage : ContentPage
 		if (aiSample.Length > 0) want = (want.Length > 0 ? want + "\n" : "") + "结果示例：" + aiSample;
 		if (want.Length == 0)
 		{
-			SetAiStatus("先写一句「要抓什么」（例如：抓这个站的一肖，每期一个生肖）。", true);
+			SetAiStatus("先写一句「要抓什么」（例如：抓这个站的36码，每期36个号码）。", true);
 			return;
 		}
+		string feedback = _aiFeedback ?? "";
+		_aiFeedback = "";
+		if (!retry || _scrapeAgent == null) _scrapeAgent = new ScrapeAgent();
 		_aiBusy = true;
-		if (!retry) { _lastAiRaw = ""; _lastAiFailure = ""; }
 		_aiGenerateBtn.IsEnabled = false;
 		_aiRetryBtn.IsEnabled = false;
 		_aiRetryBtn.IsVisible = false;
-		_aiResult.IsVisible = false;
 		_cts = new CancellationTokenSource();
 		try
 		{
-			// 手动粘贴的 HTML 优先（读取失败/没 Key 时用），并按 URL 缓存
-			string pasted = (_aiHtml.Text ?? "").Trim();
-			if (pasted.Length > 200) ScrapeRuleAi.PutCachedHtml(url, pasted);
-			else if (!retry) ScrapeRuleAi.ClearHtmlCache(url);
-
-			Progress<string> progress = new(delegate (string s)
-			{
-				try { SetAiStatus(s ?? "", false); } catch { }
-			});
-			SetAiStatus(retry ? "让 AI 再试一次…" : "开始…", false);
-			ScrapeRuleAi.AiResult ar = await ScrapeRuleAi.GenerateAsync(url, want,
-				retry ? _lastAiRaw : "", retry ? _lastAiFailure : "", false, progress, _cts.Token);
-
-			if (!ar.Ok)
-			{
-				HandleAiError(ar);
-				return;
-			}
-			_lastAiRaw = ar.Raw;
-			SetAiStatus("AI 给了 " + ar.Candidates.Count + " 条候选，开始逐条自动测试…", false);
-
-			List<string> failures = new List<string>();
-			for (int i = 0; i < ar.Candidates.Count; i++)
-			{
-				ScrapeRuleAi.Candidate c = ar.Candidates[i];
-				SetAiStatus("测试候选 " + (i + 1) + "/" + ar.Candidates.Count + "：" + (c.Name ?? c.Kind) + " …", false);
-				ScrapeRule rule = RuleFromCandidate(c, url, want);
-				string err = ScrapeRuleStore.Validate(rule);
-				if (err.Length > 0)
-				{
-					failures.Add("候选 " + (i + 1) + "：正则无效（" + err + "）");
-					continue;
-				}
-
-				int wantPeriod = ParsePeriod(_aiPeriod.Text);
-				SourceResult sr;
-				try
-				{
-					Progress<string> tp = new(delegate (string s)
-					{
-						try { SetAiStatus("测试候选 " + (i + 1) + "/" + ar.Candidates.Count + "：" + (s ?? "").Trim(), false); } catch { }
-					});
-					sr = await SourceScraper.TestAsync(rule, tp, _cts.Token);
-				}
-				catch (OperationCanceledException)
-				{
-					SetAiStatus("已中断。", false);
-					return;
-				}
-				catch (Exception ex)
-				{
-					failures.Add("候选 " + (i + 1) + "：测试异常（" + ex.Message + "）");
-					continue;
-				}
-
-				// 抓到的值像期号（358/358期/第358期）→ 抓错成期数了，直接判失败，让 AI 改抓具体号码/内容
-				if (ScrapeRuleAi.ValuesLookLikePeriod(sr))
-				{
-					failures.Add("候选 " + (i + 1) + "：抓到的值是期号（" + ScrapeRuleAi.ValueSample(sr) + "），不是你要的具体号码/内容");
-					continue;
-				}
-				string report = BuildTestReport(sr, wantPeriod, out bool pass);
-				if (!pass)
-				{
-					failures.Add("候选 " + (i + 1) + "：" + OneLine(report));
-					continue;
-				}
-
-				// 通过：填表单 + 展示这一次的测试结果（不重复抓取）
-				FillFormFromCandidate(c, url, want);
-				try
-				{
-					string tip = (want ?? "").Trim();
-					if (tip.Length > 24) tip = tip.Substring(0, 24);
-					if (((_name.Text ?? "").Trim().Length == 0) && tip.Length > 0) _name.Text = tip;
-					if (((_kind.Text ?? "").Trim().Length == 0) && tip.Length > 0)
-					{
-						int dash = tip.IndexOf('-');
-						_kind.Text = dash > 0 ? tip.Substring(0, dash) : tip;
-					}
-					_ = _scroll.ScrollToAsync(_name, ScrollToPosition.Start, true);
-				}
-				catch { }
-				_aiResult.Text = report;
-				_aiResult.TextColor = Ok;
-				_aiResult.IsVisible = true;
-				_lastAiFailure = "";
-				_aiRetryBtn.IsVisible = false;
-				// 用户要求：AI 测通就自动保存并生效，不用再手动点保存；不对的话在下面继续跟 AI 说
-				SetAiStatus("✅ 候选 " + (i + 1) + " 通过，正在自动保存并生效…", false);
-				try { await SaveFormAsync(); } catch { }
-				if (_form != null && _form.IsVisible)
-				{
-					SetAiStatus("⚠️ 测通了但自动保存失败（看下面表单提示）；核对后点「💾 保存并生效」，或跟 AI 说继续改。", true);
-					return;
-				}
-				SetAiStatus("✅ AI 已自动保存并生效：类型「" + rule.Kind + "」，来源「" + rule.Name + "」；不对可在下面继续跟 AI 说，或点「🤖 去 AI 助手聊」。", false);
-				return;
-			}
-
-			_lastAiFailure = string.Join("\n", failures);
-			_aiResult.Text = _lastAiFailure;
-			_aiResult.TextColor = Hit;
 			_aiResult.IsVisible = true;
-			// 全是“抓到期号/没抓到号码”这类错 → 自动带上失败原因让 AI 再试一次，不用用户点
-			bool periodFail = false;
-			foreach (string f in failures) { if (f.Contains("期号") || f.Contains("不是你要的")) { periodFail = true; break; } }
-			if (periodFail && !autoRetried)
+			_aiResult.TextColor = TitleColor;
+			_aiResult.Text = "AI 工程师开始工作：看网页 → 写规则 → 真跑测试 → 自己改 → 测通自动保存…";
+			Progress<string> progress = new(delegate (string s) { try { SetAiStatus(s ?? "", false); } catch { } });
+			string kindHint = (_kind.Text ?? "").Trim();
+			string replaceKey = (_editingId ?? "").Trim();
+			ScrapeAgent.AgentResult ar = await _scrapeAgent.RunAsync(url, want, kindHint, replaceKey, feedback, progress, _cts.Token);
+			if (ar != null && ar.Ok && ar.Saved)
 			{
-				SetAiStatus("AI 把期号当结果了，正在自动让它改抓具体号码再试一次…", false);
-				_aiBusy = false;
-				try { _aiGenerateBtn.IsEnabled = true; _aiRetryBtn.IsEnabled = true; } catch { }
-				try { _cts?.Dispose(); _cts = null; } catch { }
-				try { await GenerateAiAsync(true, true); } catch { }
+				_aiResult.TextColor = Ok;
+				_aiResult.Text = "✅ " + (ar.Summary ?? "已保存");
+				_aiRetryBtn.IsVisible = false;
+				try { RebuildList(); ApplyAiMode(); } catch { }
+				SetAiStatus("✅ AI 已自动测试通过、自动保存并生效（抓取页马上可用）。不对的话可在下面继续跟它说，或点「🤖 去 AI 助手聊」。", false);
 				return;
 			}
-			SetAiStatus("❌ AI 给的 " + ar.Candidates.Count + " 条都没抓到。可以在下面直接跟 AI 说哪里不对，或点「🔁 让 AI 再试一次」。", true);
+			string err = ar != null && !string.IsNullOrEmpty(ar.Error) ? ar.Error : "AI 还没搞定";
+			_aiResult.TextColor = Hit;
+			_aiResult.Text = err;
 			_aiRetryBtn.IsVisible = true;
+			SetAiStatus("❌ 还没保存成功（原因见下面）。可以直接在下面告诉 AI 哪里不对，点「💬 继续和 AI 说」，或点「🔁 让 AI 再试一次」。", true);
 		}
 		catch (OperationCanceledException)
 		{
@@ -1355,14 +1261,17 @@ public class ScrapeSourcePage : ContentPage
 		}
 		catch (Exception ex)
 		{
-			SetAiStatus("❌ 生成失败：" + ex.GetType().Name + "：" + ex.Message, true);
+			_aiResult.IsVisible = true;
+			_aiResult.TextColor = Hit;
+			_aiResult.Text = "❌ AI 出错：" + ex.GetType().Name + "：" + ex.Message;
+			SetAiStatus("❌ AI 出错：" + ex.Message, true);
 		}
 		finally
 		{
 			_aiBusy = false;
 			_aiGenerateBtn.IsEnabled = true;
 			_aiRetryBtn.IsEnabled = true;
-			_cts?.Dispose();
+			try { _cts?.Dispose(); } catch { }
 			_cts = null;
 		}
 	}
@@ -1374,13 +1283,12 @@ public class ScrapeSourcePage : ContentPage
 		{
 			string fb = (_aiChat.Text ?? "").Trim();
 			if (fb.Length == 0) { SetAiStatus("先写一句哪里不对、要怎么改（例如：要抓36码的具体号码，不是期号）", true); return; }
-			if (_aiBusy) { SetAiStatus("AI 正在识别，等它跑完再说…", false); return; }
+			if (_aiBusy) { SetAiStatus("AI 正在干活，等它跑完再说…", false); return; }
 			_aiChat.Text = "";
-			string old = (_aiWant.Text ?? "").Trim();
-			_aiWant.Text = (old.Length > 0 ? old + "\n" : "") + "用户补充要求：" + fb;
+			_aiFeedback = fb;
 			_aiResult.IsVisible = true;
 			_aiResult.TextColor = TitleColor;
-			_aiResult.Text = "你：" + fb + "\n正在让 AI 按这个要求重做…";
+			_aiResult.Text = "你：" + fb + "\n正在让 AI 按这个要求继续改并重新测试…";
 			await GenerateAiAsync(true);
 		}
 		catch (Exception ex) { SetAiStatus("发送补充要求失败：" + ex.Message, true); }
