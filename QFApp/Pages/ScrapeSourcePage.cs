@@ -673,10 +673,36 @@ public class ScrapeSourcePage : ContentPage
 		edit.Clicked += delegate { OpenEditForm(info); };
 		row.Children.Add(edit);
 		Button test = SmallBtn("🧪 测试");
+		// 用户要求：列表里的「测试」只在原地测能不能抓到，不要打开编辑/匹配页
+		Label testOut = new Label
+		{
+			FontSize = 10.5F,
+			TextColor = SubColor,
+			LineBreakMode = LineBreakMode.WordWrap,
+			IsVisible = false,
+			Margin = new Thickness(0, 2, 0, 0)
+		};
 		test.Clicked += async delegate
 		{
-			OpenEditForm(info);
-			await TestFormAsync();
+			if (test.IsEnabled == false) return;
+			test.IsEnabled = false;
+			testOut.IsVisible = true;
+			testOut.TextColor = SubColor;
+			testOut.Text = "测试中：抓取并解析…";
+			try
+			{
+				bool pass = await TestRuleAsync(info.Rule, "", testOut);
+				try { ShowPageStatus(pass ? "✓ 测试通过：" + info.Rule.Name : "✗ 测试没通过：" + info.Rule.Name, !pass); } catch { }
+			}
+			catch (Exception ex)
+			{
+				testOut.TextColor = Hit;
+				testOut.Text = "❌ 测试异常：" + ex.Message;
+			}
+			finally
+			{
+				test.IsEnabled = true;
+			}
 		};
 		row.Children.Add(test);
 		if (info.IsBuiltin)
@@ -690,6 +716,7 @@ public class ScrapeSourcePage : ContentPage
 		del.Clicked += async delegate { await DeleteInfoAsync(info); };
 		row.Children.Add(del);
 		v.Children.Add(row);
+		v.Children.Add(testOut);
 		card.Content = v;
 		return card;
 	}
