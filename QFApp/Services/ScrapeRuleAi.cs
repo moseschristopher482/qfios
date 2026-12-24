@@ -351,7 +351,68 @@ public static class ScrapeRuleAi
 		sb.Append("1. 正则在上面这段 HTML 上必须能匹配到至少一条值；优先用 class、id、中文标签等稳定特征，不要用随时会变的数字/时间。\n");
 		sb.Append("2. 3 条候选要有差异（例如：按正文 div 截取、按中文关键词定位、放宽取值范围），不要三条一模一样。\n");
 		sb.Append("3. JSON 字符串里的反斜杠必须转义（正则 \\d 写成 \\\\d，\\s 写成 \\\\s）；不要输出注释。\n");
+		sb.Append("4. **value 必须是用户要抓的具体内容**（号码 / 生肖 / 尾数 / 文字等）；期号只能放进 (?<period>...)，不能把期号（358期、第358期、358）当作 value。测试时如果 value 抓出来是期号会直接判失败。\n");
+		sb.Append("5. 用户说「XX码 / 36码 / 几个号码 / 号码列表」时，value 要抓具体号码（或把一行里的号码都包进去），不是期号；用户说「36码」不要理解成抓 36 期。\n");
+		sb.Append("6. 如果上一次失败原因提到「值是期号 / 不是具体号码」，请重新看 HTML 里号码/生肖实际所在的标签位置，换定位方式（比如找号码球、列表、内容区），别再抓期号。\n");
 		return sb.ToString();
+	}
+
+	/// <summary>这一条值像不像「期号」：358、358期、第358期、2026年358期 等。</summary>
+	public static bool IsPeriodLikeValue(string v, int period)
+	{
+		try
+		{
+			string x = (v ?? "").Trim();
+			if (x.Length == 0) return false;
+			if (x.Contains("期")) return true;
+			System.Text.StringBuilder digits = new System.Text.StringBuilder();
+			foreach (char ch in x) if (ch >= '0' && ch <= '9') digits.Append(ch);
+			int n;
+			if (digits.Length > 0 && int.TryParse(digits.ToString(), out n))
+			{
+				if (period > 0 && n == period) return true;
+				if (digits.Length >= 3 && n >= 100 && n <= 999) return true;
+				if (digits.Length >= 6) return true;   // 20261224 这种日期期号
+			}
+			return false;
+		}
+		catch { return false; }
+	}
+
+	/// <summary>抓到的值里有一半以上像期号 → 说明规则抓错成了期号，不是用户要的具体号码/内容。</summary>
+	public static bool ValuesLookLikePeriod(SourceResult sr)
+	{
+		try
+		{
+			if (sr == null || sr.Rows == null || sr.Rows.Count == 0) return false;
+			int total = 0, bad = 0;
+			foreach (StatRow r in sr.Rows)
+			{
+				if (r == null) continue;
+				total++;
+				if (IsPeriodLikeValue(r.Value, r.Period)) bad++;
+			}
+			return total > 0 && bad * 2 >= total;
+		}
+		catch { return false; }
+	}
+
+	/// <summary>取前几条 期号=值 给提示文案用。</summary>
+	public static string ValueSample(SourceResult sr)
+	{
+		try
+		{
+			if (sr == null || sr.Rows == null) return "";
+			List<string> a = new List<string>();
+			foreach (StatRow r in sr.Rows)
+			{
+				if (r == null) continue;
+				a.Add(r.Period + "期=" + (r.Value ?? ""));
+				if (a.Count >= 3) break;
+			}
+			return string.Join("；", a.ToArray());
+		}
+		catch { return ""; }
 	}
 
 	private static string Trim(string s, int max)

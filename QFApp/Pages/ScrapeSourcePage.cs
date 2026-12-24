@@ -77,6 +77,9 @@ public class ScrapeSourcePage : ContentPage
 	private readonly Editor _aiHtml = new Editor { Placeholder = "可选：读取失败时把网页源码粘到这里（会优先用这段 HTML）", FontSize = 10, FontFamily = "Menlo", HeightRequest = 86, BackgroundColor = Colors.White };
 	private readonly Label _aiStatus = new Label { FontSize = 10.5F, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Label _aiResult = new Label { FontSize = 10.5F, TextColor = TitleColor, LineBreakMode = LineBreakMode.WordWrap, IsVisible = false };
+	private readonly Editor _aiChat = new Editor { Placeholder = "和 AI 说哪里不对、继续改，例如：要抓36码的具体号码，不是期号", FontSize = 11, HeightRequest = 46, BackgroundColor = Color.FromArgb("#F7F9FC"), AutoSize = EditorAutoSizeOption.Disabled };
+	private readonly Button _aiChatBtn = new Button { Text = "💬 继续和 AI 说", FontSize = 11, HeightRequest = 32, CornerRadius = 8, BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White, Padding = new Thickness(8, 0) };
+	private readonly Button _aiMainAiBtn = new Button { Text = "🤖 去 AI 助手聊", FontSize = 11, HeightRequest = 32, CornerRadius = 8, BackgroundColor = Color.FromArgb("#EAF1FF"), TextColor = Color.FromArgb("#1B3A8B"), Padding = new Thickness(8, 0) };
 	private readonly Button _aiGenerateBtn = new Button { Text = "🚀 开始识别", FontSize = 12, HeightRequest = 34, CornerRadius = 8, BackgroundColor = Accent, TextColor = Colors.White };
 	private readonly Button _aiRetryBtn = new Button { Text = "🔁 让 AI 再试一次", FontSize = 11, HeightRequest = 32, CornerRadius = 8, BackgroundColor = Color.FromArgb("#EAF1FF"), TextColor = Color.FromArgb("#1B3A8B"), IsVisible = false };
 	private readonly Button _aiWebViewBtn = new Button { Text = "🌐 内置浏览器读取", FontSize = 11, HeightRequest = 32, CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor };
@@ -157,6 +160,8 @@ public class ScrapeSourcePage : ContentPage
 		_aiRetryBtn.Clicked += async delegate { await GenerateAiAsync(true); };
 		_aiWebViewBtn.Clicked += async delegate { await ReadWithWebViewAsync(); };
 		_aiManualBtn.Clicked += async delegate { await UsePastedHtmlAsync(); };
+		_aiChatBtn.Clicked += async delegate { await SendAiFeedbackAsync(); };
+		_aiMainAiBtn.Clicked += delegate { OpenMainAiForScrape(); };
 		_aiRefreshBtn.Clicked += delegate
 		{
 			string url = AiUrl();
@@ -367,8 +372,8 @@ public class ScrapeSourcePage : ContentPage
 		_aiPanel.Spacing = 6;
 		_aiPanel.Children.Add(new Label
 		{
-			Text = "AI 先抓这个网页，按你的描述生成 3 条候选规则并逐条自动测试，测通后填进下面的表单，你确认保存即可。"
-				+ "没填 API Key 时可以把网页源码粘进来手动配。",
+			Text = "AI 先抓这个网页，按你的描述生成 3 条候选规则并逐条自动测试，测通后填进下面的表单。"
+				+ "如果它抓错了（比如只抓到期号、没抓到具体号码），在下面直接跟它说，它会带着失败原因重做；也可以点「🤖 去 AI 助手聊」多轮聊着改。没填 API Key 时可粘网页源码手动配。",
 			FontSize = 10,
 			TextColor = SubColor,
 			LineBreakMode = LineBreakMode.WordWrap
@@ -394,6 +399,12 @@ public class ScrapeSourcePage : ContentPage
 		_aiPanel.Children.Add(_aiHtml);
 		_aiPanel.Children.Add(_aiStatus);
 		_aiPanel.Children.Add(_aiResult);
+		_aiPanel.Children.Add(FieldLabel("和 AI 继续聊（没抓对 / 想改抓法时用）"));
+		_aiPanel.Children.Add(_aiChat);
+		HorizontalStackLayout chatRow = new HorizontalStackLayout { Spacing = 6 };
+		chatRow.Children.Add(_aiChatBtn);
+		chatRow.Children.Add(_aiMainAiBtn);
+		_aiPanel.Children.Add(chatRow);
 		return _aiPanel;
 	}
 
@@ -1274,6 +1285,12 @@ public class ScrapeSourcePage : ContentPage
 					continue;
 				}
 
+				// 抓到的值像期号（358/358期/第358期）→ 抓错成期数了，直接判失败，让 AI 改抓具体号码/内容
+				if (ScrapeRuleAi.ValuesLookLikePeriod(sr))
+				{
+					failures.Add("候选 " + (i + 1) + "：抓到的值是期号（" + ScrapeRuleAi.ValueSample(sr) + "），不是你要的具体号码/内容");
+					continue;
+				}
 				string report = BuildTestReport(sr, wantPeriod, out bool pass);
 				if (!pass)
 				{
@@ -1328,6 +1345,56 @@ public class ScrapeSourcePage : ContentPage
 			_cts?.Dispose();
 			_cts = null;
 		}
+	}
+
+	/// <summary>用户补充一句“哪里不对/要怎么改”，带上一次输出和失败原因让抓取 AI 重做（可多轮累积）。</summary>
+	private async Task SendAiFeedbackAsync()
+	{
+		try
+		{
+			string fb = (_aiChat.Text ?? "").Trim();
+			if (fb.Length == 0) { SetAiStatus("先写一句哪里不对、要怎么改（例如：要抓36码的具体号码，不是期号）", true); return; }
+			if (_aiBusy) { SetAiStatus("AI 正在识别，等它跑完再说…", false); return; }
+			_aiChat.Text = "";
+			string old = (_aiWant.Text ?? "").Trim();
+			_aiWant.Text = (old.Length > 0 ? old + "\n" : "") + "用户补充要求：" + fb;
+			_aiResult.IsVisible = true;
+			_aiResult.TextColor = TitleColor;
+			_aiResult.Text = "你：" + fb + "\n正在让 AI 按这个要求重做…";
+			await GenerateAiAsync(true);
+		}
+		catch (Exception ex) { SetAiStatus("发送补充要求失败：" + ex.Message, true); }
+	}
+
+	/// <summary>把当前网址/类型/需求带到主页 AI，和它多轮聊着改规则（它有网页读取 + 保存/替换规则工具）。</summary>
+	private void OpenMainAiForScrape()
+	{
+		try
+		{
+			string url = AiUrl();
+			string kind = (_kind.Text ?? "").Trim();
+			string want = (_aiWant.Text ?? "").Trim();
+			string cur = _editingId.Length > 0 ? ("当前要改的来源：" + ((_name.Text ?? "").Trim()) + "（Id " + _editingId + "）") : "";
+			string prompt = "帮我弄一个抓取源：网址 " + url
+				+ "；类型 " + (kind.Length > 0 ? kind : "（未填，你按页面判断）")
+				+ "；我要抓：" + (want.Length > 0 ? want : "页面里的具体号码/数值（不要抓期号）") + "。"
+				+ (cur.Length > 0 ? "\n" + cur : "")
+				+ "\n请先看这个网页，找出能抓到我真正要的具体号码/值的规则（不能把期号当值），测试通过后直接用 save_source_rule 或 ai_make_source(replace=...) 保存/替换；抓不到就告诉我卡在哪，我们继续聊着改。";
+			TabbedPage tabs = Application.Current != null ? Application.Current.MainPage as TabbedPage : null;
+			if (tabs == null) { SetAiStatus("找不到 AI 页签，请手动切到 AI 页发消息。", true); return; }
+			AiPage ai = null;
+			foreach (Page ch in tabs.Children)
+			{
+				NavigationPage np = ch as NavigationPage;
+				if (np == null || np.Navigation == null) continue;
+				foreach (Page pg in np.Navigation.NavigationStack) if (pg is AiPage a) { ai = a; break; }
+				if (ai != null) break;
+			}
+			if (ai == null) { SetAiStatus("找不到 AI 页面，请手动切到 AI 页发消息。", true); return; }
+			foreach (Page ch in tabs.Children) if (ch.Title == "AI") { tabs.CurrentPage = ch; break; }
+			ai.OpenWithPrompt(prompt);
+		}
+		catch (Exception ex) { SetAiStatus("打开 AI 助手失败：" + ex.Message, true); }
 	}
 
 	private void HandleAiError(ScrapeRuleAi.AiResult ar)

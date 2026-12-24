@@ -1302,6 +1302,17 @@ public class AiPage : ContentPage
 		}
 	}
 
+	/// <summary>从别的页面（如抓取源页）带一句需求跳到 AI 助手，自动发出，方便继续多轮聊。</summary>
+	public void OpenWithPrompt(string prompt)
+	{
+		try
+		{
+			_input.Text = prompt ?? "";
+			_ = SendAsync();
+		}
+		catch { }
+	}
+
 	private async Task SendAsync()
 	{
 		try
@@ -1567,7 +1578,7 @@ public class AiPage : ContentPage
 	{
 		string baseP = AiKnowledge.Prompt();
 		string tools = "\n【本机工具：可直接调用，不要只给步骤、不要叫用户去别的窗口】\n"
-			+ "· 抓取源：list_sources 看现有类型/来源（含内置/已改/禁用）；ai_make_source 会调用抓取 AI 自动抓网页→生成多条正则→逐条测试→测通后直接保存；**改/替换已有来源的规则时，ai_make_source 带 replace=来源Id或名称（或 save_source_rule 自己写正则），测通后自动替换原规则并立即生效，不要让用户去抓取页手动改**（用户说“把这个网址加到某类型/帮我抓这个站/把 XX 的规则改成…”就直接用）；scrape_kind 抓某类型并返回统计。\n"
+			+ "· 抓取源：list_sources 看现有类型/来源（含内置/已改/禁用）；ai_make_source 会调用抓取 AI 自动抓网页→生成多条正则→逐条测试→测通后直接保存；**改/替换已有来源的规则时，ai_make_source 带 replace=来源Id或名称（或 save_source_rule 自己写正则），测通后自动替换原规则并立即生效，不要让用户去抓取页手动改**（用户说“把这个网址加到某类型/帮我抓这个站/把 XX 的规则改成…”就直接用；**抓到的 value 必须是具体号码/生肖/内容，绝不能是期号，抓到期号会被判失败**）；scrape_kind 抓某类型并返回统计。\n"
 			+ "· 计算：list_functions 看可用功能名；run_function 直接运行查询/验证/批量/号码统计/分组提取等功能；run_nq 跑 nq 脚本；verify_formulas 验证公式；draw_data 看开奖；refresh_draws 更新开奖。\n"
 			+ "· 保存：save_formula_library 把公式存进公式库。\n"
 			+ "· 流程：先 web_fetch 看网页内容；需要抓取就直接 ai_make_source 并等测试结果；需要计算就直接 run_function；完成后告诉用户做了什么、结果是什么。";
@@ -2344,6 +2355,11 @@ public class AiPage : ContentPage
 					string verr = ScrapeRuleStore.Validate(r);
 					if (verr.Length > 0) { fails.Add("候选" + ci + "(" + c.Name + ")：正则无效 " + verr); continue; }
 					SourceResult sr = await SourceScraper.TestAsync(r, null, System.Threading.CancellationToken.None);
+					if (ScrapeRuleAi.ValuesLookLikePeriod(sr))
+					{
+						fails.Add("候选" + ci + "(" + c.Name + ")：抓到的值是期号（" + ScrapeRuleAi.ValueSample(sr) + "），不是具体号码/内容");
+						continue;
+					}
 					List<StatRow> rows = period > 0 ? sr.Rows.FindAll(x => x.Period == period) : sr.Rows;
 					if (!string.IsNullOrEmpty(sr.Error) || rows.Count == 0)
 					{
@@ -2428,6 +2444,8 @@ public class AiPage : ContentPage
 				if (doTest)
 				{
 					SourceResult sr = await SourceScraper.TestAsync(r, null, System.Threading.CancellationToken.None);
+					if (ScrapeRuleAi.ValuesLookLikePeriod(sr))
+						return "抓到的值是期号（" + ScrapeRuleAi.ValueSample(sr) + "），不是要抓的具体号码/内容；请把 value 改成抓具体号码/生肖/尾数后再试（未保存）";
 					terr = sr.Error ?? "";
 					rows = period > 0 ? sr.Rows.FindAll(x => x.Period == period) : sr.Rows;
 					if (string.IsNullOrEmpty(terr) && rows.Count == 0) terr = "没抓到数据";
