@@ -1,0 +1,115 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- 正式构建：net10.0-ios（GitHub Actions macOS runner）
+         Windows 本地编译校验：dotnet build -p:LocalCheck=true -->
+    <TargetFrameworks>net10.0-ios</TargetFrameworks>
+    <TargetFrameworks Condition="'$(LocalCheck)' == 'true'">net10.0</TargetFrameworks>
+    <UseMaui Condition="'$(LocalCheck)' != 'true'">true</UseMaui>
+    <SingleProject Condition="'$(LocalCheck)' != 'true'">true</SingleProject>
+
+    <OutputType Condition="'$(LocalCheck)' == 'true'">Library</OutputType>
+    <OutputType Condition="'$(LocalCheck)' != 'true'">Exe</OutputType>
+    <RootNamespace>QFApp</RootNamespace>
+    <AssemblyName>QFApp</AssemblyName>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+
+    <ApplicationTitle>AI数据大师</ApplicationTitle>
+    <ApplicationId>com.palmermichelle599.qf</ApplicationId>
+    <ApplicationDisplayVersion>1.0.17</ApplicationDisplayVersion>
+    <ApplicationVersion>17</ApplicationVersion>
+    <SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net10.0-ios'">15.0</SupportedOSPlatformVersion>
+
+    <!-- CI 的 Xcode 小版本经常和 .NET iOS SDK 对不上，跳过精确校验 -->
+    <ValidateXcodeVersion>false</ValidateXcodeVersion>
+    <MtouchLink Condition="'$(LocalCheck)' != 'true'">SdkOnly</MtouchLink>
+    <NoWarn>$(NoWarn);CS0067;CS0169;CS0414;CS0649;CS1998;CS8618;CA1416</NoWarn>
+  </PropertyGroup>
+
+  <!-- 本地推理专用构建（ios-local.yml 传 -p:LocalEngine=true）：
+       打开 QF_LOCAL_ENGINE，NativeLlama 才会用 P/Invoke 去调链接进来的 libqf。 -->
+  <PropertyGroup Condition="'$(LocalEngine)' == 'true'">
+    <DefineConstants>$(DefineConstants);QF_LOCAL_ENGINE</DefineConstants>
+  </PropertyGroup>
+
+  <!-- 静态库用 NativeReference 链（比 MtouchExtraArgs 的 -L/-l 可靠）：
+       ios-local.yml 会把 llama/ggml/libqf 合成一个 libqf_all.a 再传进来。 -->
+  <ItemGroup Condition="'$(LocalEngine)' == 'true'">
+    <NativeReference Include="libs\ios\libqf_all.a" Kind="Static" Condition="Exists('libs\ios\libqf_all.a')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.130" />
+  </ItemGroup>
+
+  <!-- 自定属性表 / 自定参数：逍遥同名的「自定属性.sh5」(1232 字节/条)、「自定参数.ca5」(720 字节/条)。
+       ① Resources\Raw\qf\ 下同时放三份权威数据：
+          · 自定属性.sh5 / 自定参数.ca5 —— 逍遥同路径的二进制表，被下面那条 MauiAsset(Resources\Raw\**)
+            带进 App 包（电脑版 XBXY 把它当 Content 拷到 exe 旁的 Raw\）。
+            运行时优先读它：首次启动复制到 <XY根>\ 下（iOS=Documents\XY，电脑版=exe\XY），
+            之后读 XY 里的那份；用户自己替换/放进去的永远优先，内置的只在缺失时补位。
+          · 属性.json / 参数.json —— 同一批数据的明文版，sh5/ca5 缺失或结构不对时回退用。
+       ② 属性.json/参数.json 再以 EmbeddedResource 打进程序集（LogicalName 用 ASCII，见 XyAttr.AttrResName），
+          这样 XyAttr 不依赖包内文件路径也能拿到同一份表（嵌入表永远不会缺席）。
+       上面两份 JSON 与 sh5/ca5 是同一批字节（已逐格对拍），改数据时整体替换 Resources\Raw\qf\ 下的文件。 -->
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\Raw\qf\属性.json" LogicalName="Xy.AttrTable.json" />
+    <EmbeddedResource Include="Resources\Raw\qf\参数.json" LogicalName="Xy.ParamTable.json" />
+  </ItemGroup>
+
+  <!-- 方案编辑器 Core：和电脑版 XBXY 编同一份源码（原 Services\Editor 下的重复实现已删除）。
+       只引 Core（纯逻辑），不含 WinForms UI；桌面版 XyDirs 与 iOS 的 XyDirs.cs 同名，这里排除。 -->
+  <ItemGroup>
+    <Compile Include="..\..\fan_editor\Core\**\*.cs">
+      <Link>EditorCore\%(Filename)%(Extension)</Link>
+    </Compile>
+    <Compile Remove="..\..\fan_editor\Core\XyDirsDesktop.cs" />
+  </ItemGroup>
+
+  <!-- 「统计器」(HeCai) 移植进来用到的包。版本照抄 _fan\port_heca 的
+       HeCai.csproj / maui_public_lib.csproj，别随手升级。
+       CommunityToolkit.Mvvm 必须 ExcludeAssets=analyzers：反编译出来的类里已经手写了
+       [RelayCommand]/[ObservableProperty] 生成的成员，再让源生成器生成一遍会重复定义。 -->
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2">
+      <ExcludeAssets>analyzers</ExcludeAssets>
+    </PackageReference>
+    <PackageReference Include="CommunityToolkit.Maui" Version="16.0.0" />
+    <PackageReference Include="Syncfusion.Maui.Toolkit" Version="1.0.12" />
+    <PackageReference Include="FFImageLoading.Maui" Version="1.3.2" />
+    <PackageReference Include="SQLite-net-pcl" Version="1.9.172" />
+    <PackageReference Include="SQLitePCLRaw.bundle_green" Version="2.1.11" />
+    <PackageReference Include="TouchSocket" Version="4.3.11" />
+    <PackageReference Include="AathifMahir.Maui.MauiIcons.Core" Version="6.0.0" />
+    <PackageReference Include="AathifMahir.Maui.MauiIcons.Material" Version="6.0.0" />
+  </ItemGroup>
+
+  <!-- 启动画面：按用户要求彻底去掉「球/logo 启动图」。
+       把 Resources\Splash 下的图从 MauiSplashScreen 项里摘掉 —— iOS 就不会生成
+       SplashScreen.storyboard / 不会出现那张球图；配合 Info.plist 的空 UILaunchScreen， 
+       启动时只是一个纯白底，直接进主界面（App.cs 里也不再经过 SplashPage）。 -->
+  <ItemGroup Condition="'$(UseMaui)' == 'true'">
+    <MauiSplashScreen Remove="Resources\Splash\**\*" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(LocalCheck)' == 'true'">
+    <Compile Remove="Platforms\**\*.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(LocalCheck)' != 'true'">
+    <!-- Resources\Raw\ 全部打进 App（LogicalName 去掉目录前缀），qf\*.txt 是各彩种随附开奖数据。
+         注意：不要再为单个数据文件写第二条 MauiAsset Include，否则同一个 LogicalName 会重复打包。 -->
+    <MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- 图标：传统散图方式（本工程的 actool/Assets.car 一直不生成） -->
+    <BundleResource Include="Platforms\iOS\Icons\*.png" LogicalName="%(Filename)%(Extension)" />
+    <!-- Resources/Images 下的图（logo/放大图标）同样按散图放进 App 根目录，
+         ImageSource.FromFile("expand.png") 才找得到 -->
+    <BundleResource Include="Resources\Images\*.png" LogicalName="%(Filename)%(Extension)" />
+    <MauiImage Remove="Resources\Images\**" />
+    <ImageAsset Include="Platforms\iOS\Assets.xcassets\**" />
+  </ItemGroup>
+
+
+  </Project>

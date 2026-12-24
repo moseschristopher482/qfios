@@ -1,0 +1,53 @@
+# 窗口9 · Lua脚本
+
+用 Lua 脚本实现自定义分析逻辑：写脚本、点运行，print 结果直接显示在输出区；可调用窗口1 同款查询接口。
+
+## 界面结构
+- 顶部工具栏：运行、清空输出、示例脚本菜单、运行状态（就绪/耗时/错误）。
+- 中部代码编辑器：行号 + Lua 语法高亮 + 代码折叠——行号旁点 ▸/▾ 可折叠
+  function/if/for/while/do/repeat … end 块；内容自动保存，下次进入保留。
+- 底部输出区：print 输出与错误信息（错误显示为红色，带行号）。
+
+## 基本操作
+1. 在编辑器输入 Lua 脚本，或点「示例」插入内置样例（含窗口1查询公式例子）。
+2. 点「运行」执行；native 端在后台 isolate 运行，30 秒未完成会强制终止。
+3. print(...) 的输出出现在下方「输出」区；出错时显示 `script:行号` 或 `[script:行号]` 错误信息。
+4. 点「清空输出」只清结果，不改脚本。
+
+## App 接口（xy 表）
+运行时自动注入，脚本内直接调用：
+- `xy.load_draws()` → 开奖数据期数（运行前自动加载当前彩种数据）。
+- `xy.draw(i)` → 第 i 期 `{date, period, nums={...}, special}`（i 从 1 起，越界为 nil）。
+- `xy.attr_names()` → 属性类型名数组；`xy.element_name(id)` → 元素名（0-80）。
+- `xy.query{...}` → 窗口1「X期内命中Y期」同步查询，返回结果表。
+
+### xy.query 参数（x / y / elements 必填，其余有默认值）
+- `x, y` X期内命中Y期；`elements` 候选元素 id 数组。
+- `attr` 属性名（默认 '肖位类'）；`direction` 方向 id（默认 6=特别号）。
+- `mode` 0普通/1球模/2区域；`level` 级别 id（默认 1；22=全公式集）。
+- `period` 查询期（默认 -1=预测下一期）；`item_count` 项数（默认 3）。
+- `ball_order` 球序；`y_max`（级别4）；`streak`（级别16-19）；`left/right`（区域界）。
+- `max_formulas` 只返回前 N 条（0=全部）。
+
+### xy.query 结果表
+`ok`（成败）、`error`（失败原因）、`total`（公式总数）、`count`（返回条数）、
+`hit`（出码命中）、`excluded`（自动排除元素数）、`elapsed_ms`、`formulas`（文本数组）。
+
+示例：
+```lua
+local r = xy.query{x = 10, y = 1, attr = '肖位类',
+  elements = {43, 42, 41}, direction = 6, item_count = 2}
+for i = 1, r.count do print(r.formulas[i]) end
+```
+
+## 脚本能力
+- 语法为 Lua 5.3，内置 string / table / math / os / coroutine 标准库。
+- `os.execute`、`os.exit` 已禁用（脚本不能起进程、不能退出 App）。
+- `xy.query` 为同步枚举，组合数上限 20 万；大查询请用窗口1（有进度与中断）。
+- 同类属性元素会被自动排除（如肖位类排除 30..36 生肖元素），见结果 `excluded`。
+- 死循环会被超时终止，但仍请避免无退出条件的循环。
+
+## 提示
+- 脚本编辑内容自动落盘（500ms 防抖），误删可直接重开窗口找回。
+- 输出区文字可长按选择复制。
+- 原「方案设计」窗口暂时隐藏，代码保留，后续视需要恢复。

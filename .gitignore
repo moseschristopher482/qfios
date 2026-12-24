@@ -1,0 +1,7 @@
+﻿bin/
+obj/
+*.ipa
+Payload/
+*.csproj.user
+.DS_Store
+.spectral/

@@ -1,0 +1,90 @@
+name: build-ios-ipa
+
+# 只在手动触发时跑：仓库平时是 private，push 触发的构建会因为「私有仓库没额度」
+# 2 秒就失败，白给你发一通失败邮件。要出包用 _fan/ci_build.py 手动派发。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('QFApp/QFApp.csproj') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Install MAUI iOS workload
+        run: dotnet workload install maui-ios --version 11.0.101.1 --skip-sign-check
+
+      - name: Restore
+        run: dotnet restore QFApp/QFApp.csproj 2>&1 | tee restore.log | tail -20
+
+      - name: Publish (unsigned, device arm64)
+        run: |
+          set -o pipefail
+          dotnet publish QFApp/QFApp.csproj \
+            -f net10.0-ios \
+            -c Release \
+            -p:RuntimeIdentifier=ios-arm64 \
+            -p:CodesignKey="" \
+            -p:CodesignProvision="" \
+            -p:CodesignEntitlements="" \
+            -p:EnableCodeSigning=false \
+            -p:ArchiveOnBuild=false 2>&1 | tee publish.log | tail -60
+
+      - name: Pack IPA
+        run: |
+          set -e
+          APP=$(find QFApp/bin/Release/net10.0-ios -name "*.app" -maxdepth 4 -type d | head -n 1)
+          echo "APP=$APP"
+          rm -rf Payload QFApp.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry QFApp-unsigned.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: QFApp-unsigned-ipa
+          path: QFApp-unsigned.ipa
+          if-no-files-found: error
+
+      # 失败时把错误写进仓库文件，方便本地读取（网页日志读不了）
+      - name: Report errors into repo
+        if: failure()
+        run: |
+          {
+            echo "# 最近一次构建失败 $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo
+            echo "## 编译错误"
+            grep -h "error " publish.log restore.log 2>/dev/null | sort -u | head -60 || true
+            echo
+            echo "## 日志尾部"
+            tail -40 publish.log 2>/dev/null || true
+          } > ci-error.txt
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          git add ci-error.txt
+          git commit -m "ci: 记录构建错误 [skip ci]" || true
+          git push || true
