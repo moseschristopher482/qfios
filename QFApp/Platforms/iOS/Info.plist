@@ -31,7 +31,7 @@
 	<key>CFBundleName</key>
 	<string>xb</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.2.2</string>
+	<string>1.2.3</string>
 	<key>CFBundleVersion</key>
 	<string>18</string>
 	<key>CFBundleIconName</key>
@@ -44,10 +44,6 @@
 	</array>
 	<key>CFBundleIdentifier</key>
 	<string>com.palmermichelle599.qf</string>
-	<key>LSApplicationQueriesSchemes</key>
-	<array>
-		<string>dshgo</string>
-	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
