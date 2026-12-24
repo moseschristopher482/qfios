@@ -217,7 +217,8 @@ public sealed class ScrapeRule
 				Kind = "36码",
 				Url = "https://b.646699.com/gao.aspx?id=gao10&t=1",
 				ContentPattern = @"<div class=""neirong-txt"">([\s\S]*?)</div>",
-				ItemPattern = @"(?<value>\d{2}(?:\.\d{2}){11}\.?)",
+				// 命中号码会被 <span> 包住，去标签后号码之间可能多出空格（如 21. 42 .43）→ 分隔符放宽为任意空白/点号
+				ItemPattern = @"(?<value>\d{2}(?:[\s.．·,，]*\d{2}){11})",
 				Marker = "36码",
 				SourceName = "646699 刘半仙",
 				StatsTitle = "刘半仙爆稳36码：每期 36 个号码（3 行×12 个）",
