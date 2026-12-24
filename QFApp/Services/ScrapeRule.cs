@@ -208,6 +208,21 @@ public sealed class ScrapeRule
 
 		return new List<ScrapeRule>
 		{
+			// 用户给的 646699 刘半仙【爆稳36码】：每期 36 个号码分 3 行（每行 12 个，点号分隔），换行处没有期号，靠 ParsePage 的 lastPeriod 续上；
+			// 抓完后 SourceScraper 会把同源同期的 3 行合并成一条 36 个号码（见 Collapse36CodeRows）。
+			new ScrapeRule
+			{
+				Id = "646699-36ma",
+				Name = "36码（646699 刘半仙）",
+				Kind = "36码",
+				Url = "https://b.646699.com/gao.aspx?id=gao10&t=1",
+				ContentPattern = @"<div class=""neirong-txt"">([\s\S]*?)</div>",
+				ItemPattern = @"(?<value>\d{2}(?:\.\d{2}){11}\.?)",
+				Marker = "36码",
+				SourceName = "646699 刘半仙",
+				StatsTitle = "刘半仙爆稳36码：每期 36 个号码（3 行×12 个）",
+				Encoding = "自动"
+			},
 			// 用户给的跑狗王子（aa5705755）链式详情页：标题行无值，取带【】的那行；顺着「下一篇」走
 			// 列表分页（p/{page}.html）：每页一串人名 → 详情页取目标期；六六风起即停
 			new ScrapeRule

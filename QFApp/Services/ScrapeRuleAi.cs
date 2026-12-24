@@ -365,6 +365,9 @@ public static class ScrapeRuleAi
 			string x = (v ?? "").Trim();
 			if (x.Length == 0) return false;
 			if (x.Contains("期")) return true;
+			// 一行里多个数字（如 36码 的 36 个号码）不是期号
+			int numTokens = System.Text.RegularExpressions.Regex.Matches(x, @"\d+").Count;
+			if (numTokens >= 2) return false;
 			System.Text.StringBuilder digits = new System.Text.StringBuilder();
 			foreach (char ch in x) if (ch >= '0' && ch <= '9') digits.Append(ch);
 			int n;

@@ -540,8 +540,49 @@ public static class SourceScraper
 			}
 		}
 		catch { }
+		// 36码：同源同期通常分 3 行（每行 12 个）→ 合并成一条 36 个号码，统计/方案里才是一期一个 36 码结果
+		try { if (((rule.Kind ?? "").Contains("36码")) || ((rule.Kind ?? "").Contains("三十六码"))) Collapse36CodeRows(sr); } catch { }
 		sr.LatestPeriod = MaxPeriod(sr);
 		return sr;
+	}
+
+	/// <summary>把同源同期的多行号码（36码 3 行×12 个）合并成一条：Value = "01 02 … 49"（去重、只留 01~49）。</summary>
+	private static void Collapse36CodeRows(SourceResult sr)
+	{
+		try
+		{
+			if (sr == null || sr.Rows == null || sr.Rows.Count == 0) return;
+			List<StatRow> merged = new List<StatRow>();
+			foreach (var g in sr.Rows.GroupBy(x => new { x.Source, x.Period }))
+			{
+				List<string> nums = new List<string>();
+				StatRow first = null;
+				foreach (StatRow r in g)
+				{
+					if (first == null) first = r;
+					foreach (Match m in Regex.Matches(r.Value ?? "", @"\d{1,2}"))
+					{
+						int v;
+						if (int.TryParse(m.Value, out v) && v >= 1 && v <= 49)
+						{
+							string s2 = v.ToString("00");
+							if (!nums.Contains(s2)) nums.Add(s2);
+						}
+					}
+				}
+				if (first == null || nums.Count == 0) continue;
+				merged.Add(new StatRow { Source = first.Source, Title = first.Title, Period = first.Period, Value = string.Join(" ", nums.ToArray()) });
+			}
+			merged.Sort(delegate (StatRow a, StatRow b)
+			{
+				int c = a.Period.CompareTo(b.Period);
+				if (c != 0) return c;
+				return string.CompareOrdinal(a.Source ?? "", b.Source ?? "");
+			});
+			sr.Rows.Clear();
+			sr.Rows.AddRange(merged);
+		}
+		catch { }
 	}
 
 	private sealed class ListItem
