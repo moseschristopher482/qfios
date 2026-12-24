@@ -354,7 +354,22 @@ public static class ScrapeRuleAi
 		sb.Append("4. **value 必须是用户要抓的具体内容**（号码 / 生肖 / 尾数 / 文字等）；期号只能放进 (?<period>...)，不能把期号（358期、第358期、358）当作 value。测试时如果 value 抓出来是期号会直接判失败。\n");
 		sb.Append("5. 用户说「XX码 / 36码 / 几个号码 / 号码列表」时，value 要抓具体号码（或把一行里的号码都包进去），不是期号；用户说「36码」不要理解成抓 36 期。\n");
 		sb.Append("6. 如果上一次失败原因提到「值是期号 / 不是具体号码」，请重新看 HTML 里号码/生肖实际所在的标签位置，换定位方式（比如找号码球、列表、内容区），别再抓期号。\n");
+		sb.Append("7. **一期数据跨多行时（如 36码 分 3 行、每行 12 个号码）**：itemPattern 只匹配其中一行号码即可，不要试图跨行写正则（程序按行匹配）；例如 `(?<value>\\d{2}(?:[\\s.．·,，]*\\d{2}){11})`；Kind 写成「36码」，App 会自动把同源同期的多行号码合并成一条 36 个号码。\n");
+		sb.Append("8. 命中号码常被 `<span>` / `<font color=red>` 包住，去标签后号码之间可能多出空格（如 `21. 42 .43`）→ 号码之间的分隔符要允许空白（`[\\s.]*`），不要只写 `\\.`。\n");
+		sb.Append("9. 用户说「36码」时是要每期的 36 个号码，不是抓 36 期，也不是抓期号；如果页面里一期正好有 36 个号码、分多行显示，就按第 7 条给规则并设 Kind=「36码」。\n");
 		return sb.ToString();
+	}
+
+	/// <summary>根据用户描述把 AI 给的类型名归一化：用户说 36码 而 AI 给了「自定义」→ 归成「36码」，保证多行号码合并/统计走对分支。</summary>
+	public static string NormalizeKind(string kind, string want)
+	{
+		string k = (kind ?? "").Trim();
+		string w = (want ?? "").Trim();
+		if (w.Contains("36码") || w.Contains("36个号") || w.Contains("三十六码") || w.Contains("36个码"))
+		{
+			if (k.Length == 0 || k == "自定义" || k == "号码" || !k.Contains("码")) return "36码";
+		}
+		return k.Length == 0 ? "自定义" : k;
 	}
 
 	/// <summary>这一条值像不像「期号」：358、358期、第358期、2026年358期 等。</summary>

@@ -2321,6 +2321,7 @@ public class AiPage : ContentPage
 					target = FindSourceInfo(replace);
 					if (target == null) return "找不到要替换的抓取源「" + replace + "」；先 list_sources 看现有来源 Id/名称。";
 				}
+				kind = ScrapeRuleAi.NormalizeKind(kind, want.Length > 0 ? want : ("抓取类型：" + kind));
 				ScrapeRuleAi.AiResult ar = await ScrapeRuleAi.GenerateAsync(url, want.Length > 0 ? want : ("抓取类型：" + kind), "", "", false, null, System.Threading.CancellationToken.None);
 				if (!ar.Ok) return "抓取 AI 失败：" + ar.Error;
 				List<string> fails = new List<string>();

@@ -372,8 +372,8 @@ public class ScrapeSourcePage : ContentPage
 		_aiPanel.Spacing = 6;
 		_aiPanel.Children.Add(new Label
 		{
-			Text = "AI 先抓这个网页，按你的描述生成 3 条候选规则并逐条自动测试，测通后填进下面的表单。"
-				+ "如果它抓错了（比如只抓到期号、没抓到具体号码），在下面直接跟它说，它会带着失败原因重做；也可以点「🤖 去 AI 助手聊」多轮聊着改。没填 API Key 时可粘网页源码手动配。",
+			Text = "填网址和「要抓什么」，AI 会自动抓网页、生成规则、逐条测试，测通后自动保存并生效（不用手动点保存）。"
+				+ "如果它抓错了（比如只抓到期号、没抓到具体号码），它还会自动重试一次；也可以直接在下面跟它说哪里不对，或点「🤖 去 AI 助手聊」多轮聊着改。没填 API Key 时可粘网页源码手动配。",
 			FontSize = 10,
 			TextColor = SubColor,
 			LineBreakMode = LineBreakMode.WordWrap
@@ -1197,7 +1197,7 @@ public class ScrapeSourcePage : ContentPage
 		}
 	}
 
-	private async Task GenerateAiAsync(bool retry)
+	private async Task GenerateAiAsync(bool retry, bool autoRetried = false)
 	{
 		if (_aiBusy) return;
 		if (ScrapeRuleAi.ApiKey.Length == 0)
@@ -1316,9 +1316,17 @@ public class ScrapeSourcePage : ContentPage
 				_aiResult.Text = report;
 				_aiResult.TextColor = Ok;
 				_aiResult.IsVisible = true;
-				SetAiStatus("✅ 候选 " + (i + 1) + " 通过，已填进下面的表单。确认无误后点「💾 保存并生效」。", false);
 				_lastAiFailure = "";
 				_aiRetryBtn.IsVisible = false;
+				// 用户要求：AI 测通就自动保存并生效，不用再手动点保存；不对的话在下面继续跟 AI 说
+				SetAiStatus("✅ 候选 " + (i + 1) + " 通过，正在自动保存并生效…", false);
+				try { await SaveFormAsync(); } catch { }
+				if (_form != null && _form.IsVisible)
+				{
+					SetAiStatus("⚠️ 测通了但自动保存失败（看下面表单提示）；核对后点「💾 保存并生效」，或跟 AI 说继续改。", true);
+					return;
+				}
+				SetAiStatus("✅ AI 已自动保存并生效：类型「" + rule.Kind + "」，来源「" + rule.Name + "」；不对可在下面继续跟 AI 说，或点「🤖 去 AI 助手聊」。", false);
 				return;
 			}
 
@@ -1326,7 +1334,19 @@ public class ScrapeSourcePage : ContentPage
 			_aiResult.Text = _lastAiFailure;
 			_aiResult.TextColor = Hit;
 			_aiResult.IsVisible = true;
-			SetAiStatus("❌ AI 给的 " + ar.Candidates.Count + " 条都没抓到。可以让 AI 再试一次（会把失败原因带回去）。", true);
+			// 全是“抓到期号/没抓到号码”这类错 → 自动带上失败原因让 AI 再试一次，不用用户点
+			bool periodFail = false;
+			foreach (string f in failures) { if (f.Contains("期号") || f.Contains("不是你要的")) { periodFail = true; break; } }
+			if (periodFail && !autoRetried)
+			{
+				SetAiStatus("AI 把期号当结果了，正在自动让它改抓具体号码再试一次…", false);
+				_aiBusy = false;
+				try { _aiGenerateBtn.IsEnabled = true; _aiRetryBtn.IsEnabled = true; } catch { }
+				try { _cts?.Dispose(); _cts = null; } catch { }
+				try { await GenerateAiAsync(true, true); } catch { }
+				return;
+			}
+			SetAiStatus("❌ AI 给的 " + ar.Candidates.Count + " 条都没抓到。可以在下面直接跟 AI 说哪里不对，或点「🔁 让 AI 再试一次」。", true);
 			_aiRetryBtn.IsVisible = true;
 		}
 		catch (OperationCanceledException)
@@ -1423,10 +1443,11 @@ public class ScrapeSourcePage : ContentPage
 
 	private ScrapeRule RuleFromCandidate(ScrapeRuleAi.Candidate c, string url, string want)
 	{
-		ScrapeRule r = ScrapeRuleStore.TemplateFor(c.Kind);
+		string fixedKind = ScrapeRuleAi.NormalizeKind(c.Kind, want);
+		ScrapeRule r = ScrapeRuleStore.TemplateFor(fixedKind);
 		r.Id = "";
-		r.Name = string.IsNullOrWhiteSpace(c.Name) ? "AI-" + c.Kind : c.Name.Trim();
-		r.Kind = string.IsNullOrWhiteSpace(c.Kind) ? "自定义" : c.Kind.Trim();
+		r.Name = string.IsNullOrWhiteSpace(c.Name) ? "AI-" + fixedKind : c.Name.Trim();
+		r.Kind = fixedKind;
 		r.Url = url;
 		r.ListPattern = (c.ListPattern ?? "").Trim();
 		r.ItemPattern = (c.ItemPattern ?? "").Trim();
@@ -1446,8 +1467,9 @@ public class ScrapeSourcePage : ContentPage
 	private void FillFormFromCandidate(ScrapeRuleAi.Candidate c, string url, string want)
 	{
 		FillKindTemplateIfEmpty();
-		_name.Text = string.IsNullOrWhiteSpace(c.Name) ? "AI-" + c.Kind : c.Name.Trim();
-		_kind.Text = string.IsNullOrWhiteSpace(c.Kind) ? "自定义" : c.Kind.Trim();
+		string fixedKind2 = ScrapeRuleAi.NormalizeKind(c.Kind, want);
+		_name.Text = string.IsNullOrWhiteSpace(c.Name) ? "AI-" + fixedKind2 : c.Name.Trim();
+		_kind.Text = fixedKind2;
 		_url.Text = url;
 		_listPattern.Text = (c.ListPattern ?? "").Trim();
 		_itemPattern.Text = (c.ItemPattern ?? "").Trim();

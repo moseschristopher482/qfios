@@ -540,14 +540,22 @@ public static class SourceScraper
 			}
 		}
 		catch { }
-		// 36码：同源同期通常分 3 行（每行 12 个）→ 合并成一条 36 个号码，统计/方案里才是一期一个 36 码结果
-		try { if (((rule.Kind ?? "").Contains("36码")) || ((rule.Kind ?? "").Contains("三十六码"))) Collapse36CodeRows(sr); } catch { }
+		// 号码列表类（36码/六码/号码… 含「码」非杀）：同源同期分多行 → 合并成一条号码串，统计/方案里才是一期一个结果
+		try { if (IsCodeListKind(rule.Kind)) CollapseCodeListRows(sr); } catch { }
 		sr.LatestPeriod = MaxPeriod(sr);
 		return sr;
 	}
 
-	/// <summary>把同源同期的多行号码（36码 3 行×12 个）合并成一条：Value = "01 02 … 49"（去重、只留 01~49）。</summary>
-	private static void Collapse36CodeRows(SourceResult sr)
+	/// <summary>号码列表类类型（含「码」且不是杀类）：36码 / 六码 / 号码 等。</summary>
+	private static bool IsCodeListKind(string kind)
+	{
+		string k = kind ?? "";
+		return k.Contains("码") && !k.Contains("杀") && !k.Contains("特码") && !k.Contains("生肖");
+	}
+
+	/// <summary>把同源同期的多行号码合并成一条：Value = "01 02 … 49"（去重、只留 01~49）。
+	/// 只在确实是「一串号码」时合并（有行含 ≥2 个号码，或同期多行）；非数字/单值类型保持原样。</summary>
+	private static void CollapseCodeListRows(SourceResult sr)
 	{
 		try
 		{
@@ -557,22 +565,28 @@ public static class SourceScraper
 			{
 				List<string> nums = new List<string>();
 				StatRow first = null;
+				bool allNumeric = true;
+				bool multi = false;
 				foreach (StatRow r in g)
 				{
 					if (first == null) first = r;
-					foreach (Match m in Regex.Matches(r.Value ?? "", @"\d{1,2}"))
+					string v = r.Value ?? "";
+				foreach (Match m in Regex.Matches(v, @"\d{1,2}"))
 					{
-						int v;
-						if (int.TryParse(m.Value, out v) && v >= 1 && v <= 49)
+						int n; if (int.TryParse(m.Value, out n) && n >= 1 && n <= 49)
 						{
-							string s2 = v.ToString("00");
+							string s2 = n.ToString("00");
 							if (!nums.Contains(s2)) nums.Add(s2);
+							if (v.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).Length >= 2) multi = true;
 						}
 					}
+					if (Regex.Matches(v, @"\d+").Count == 0) allNumeric = false;
 				}
-				if (first == null || nums.Count == 0) continue;
+				if (first == null || nums.Count == 0 || !allNumeric || (!multi && nums.Count <= 1)) continue;
 				merged.Add(new StatRow { Source = first.Source, Title = first.Title, Period = first.Period, Value = string.Join(" ", nums.ToArray()) });
 			}
+			// 没有需要合并的行 → 原样返回（别把别的类型改坏）
+			if (merged.Count == 0) return;
 			merged.Sort(delegate (StatRow a, StatRow b)
 			{
 				int c = a.Period.CompareTo(b.Period);
