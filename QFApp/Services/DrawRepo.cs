@@ -271,6 +271,37 @@ public static class DrawRepo
 		return sb.ToString();
 	}
 
+	/// <summary>
+	/// 清洗旧缓存里的「错期号」行：宾果只认 9 位官网期号、CC六合只认 8 位日期期号、5分彩只认 7 位内部期号。
+	/// 以前版本可能把宾果存成 202612240056 这种 12 位行，和 115072527 混在一起按字符串排序会排到后面 → 最新一期变成错行（数据对不上）。
+	/// </summary>
+	private static string CleanForType(DrawType t, string text)
+	{
+		if (t == null || string.IsNullOrEmpty(text)) return text;
+		if (!(t.IsBingo || t.IsCc6 || t.IsCcPw)) return text;
+		int wantLen = t.IsBingo ? 9 : (t.IsCc6 ? 8 : 7);
+		try
+		{
+			System.Text.StringBuilder sb = new System.Text.StringBuilder(text.Length);
+			foreach (string raw in text.Replace("\r", "").Split('\n'))
+			{
+				string line = raw.Trim();
+				if (line.Length == 0) continue;
+				string[] p = line.Replace(',', ' ').Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+				if (p.Length < 9) continue;
+				string per = p[1];
+				bool digits = per.Length > 0;
+				for (int i = 0; i < per.Length; i++) if (per[i] < '0' || per[i] > '9') { digits = false; break; }
+				if (!digits || per.Length != wantLen) continue;
+				sb.Append(p[0]).Append(' ').Append(per);
+				for (int i = 2; i < 9; i++) sb.Append(' ').Append(p[i]);
+				sb.Append('\n');
+			}
+			return sb.Length > 0 ? sb.ToString() : text;
+		}
+		catch { return text; }
+	}
+
 	/// <summary>读当前彩种数据：本地缓存优先，其次包内。</summary>
 	public static Task<string> LoadAsync()
 	{
@@ -294,7 +325,7 @@ public static class DrawRepo
 				// 本地缓存可能比包里旧（老安装留下的）：算新一期时就会一条公式都匹配不到。
 				// 这里比一下「最新期号」，包内更新就直接换成包内的。
 				if (s != null && s.Length > 500 && !await BundleNewerThan(t, s))
-					return s;
+					return CleanForType(t, s);
 			}
 		}
 		catch
@@ -316,7 +347,7 @@ public static class DrawRepo
 			catch
 			{
 			}
-			return builtin;
+			return CleanForType(t, builtin);
 		}
 		catch
 		{
@@ -512,6 +543,7 @@ public static class DrawRepo
 		{
 			string p = LocalPath(t);
 			if (File.Exists(p)) old = await File.ReadAllTextAsync(p);
+			old = CleanForType(t, old);
 		}
 		catch
 		{
