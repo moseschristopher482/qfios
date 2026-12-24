@@ -507,10 +507,11 @@ public class TmToolStatisticationModeResultPage : _PageBase
 			int a = line.IndexOf('〖');
 			int b = line.IndexOf("次〗", StringComparison.Ordinal);
 			if (a < 0 || b <= a) return "";
-			int c = line.IndexOf(':', b);
-			if (c < 0) return "";
-			string data = line.Substring(c + 1);
-			int par = data.IndexOf('(');
+			// 实测结果行没有冒号：「〖01次〗 03 04 …（共18码）」；也兼容带冒号的旧写法
+			string data = line.Substring(b + "次〗".Length).TrimStart();
+			if (data.Length > 0 && (data[0] == ':' || data[0] == '：')) data = data.Substring(1).TrimStart();
+			int par = data.IndexOf('（');
+			if (par < 0) par = data.IndexOf('(');
 			if (par >= 0) data = data.Substring(0, par);
 			data = data.Replace("🔥", "").Replace("★", "").Replace("☆", "");
 			List<string> nums = new List<string>();
@@ -605,13 +606,16 @@ public class TmToolStatisticationModeResultPage : _PageBase
 						Button cp = new Button
 						{
 							Text = "复制",
-							FontSize = 11,
-							HeightRequest = 28,
-							Padding = new Thickness(9, 0),
+							FontSize = 10.5,
+							HeightRequest = 26,
+							WidthRequest = 48,
+							MinimumWidthRequest = 0,
+							Padding = new Thickness(4, 0),
 							CornerRadius = 7,
 							BackgroundColor = Color.FromArgb("#EAF1FF"),
 							TextColor = Color.FromArgb("#1B3A8B"),
 							VerticalOptions = LayoutOptions.Center,
+							HorizontalOptions = LayoutOptions.Start,
 							Margin = new Thickness(0, 1, 0, 1)
 						};
 						string capturedLine = line, capturedCnt = cnt0;

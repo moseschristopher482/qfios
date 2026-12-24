@@ -206,10 +206,11 @@ public class StatisticationItemModel : BaseViewModelV2
 				int a = line.IndexOf('〖');
 				int b = line.IndexOf("次〗", StringComparison.Ordinal);
 				if (a < 0 || b <= a) continue;
-				int c = line.IndexOf(':', b);
-				if (c < 0) continue;
-				string data = line.Substring(c + 1);
-				int par = data.IndexOf('(');
+				// 兼容两种写法：有冒号「〖01次〗: 01 02」和没冒号「〖01次〗 01 02（共18码）」
+				string data = line.Substring(b + "次〗".Length).TrimStart();
+				if (data.Length > 0 && (data[0] == ':' || data[0] == '：')) data = data.Substring(1).TrimStart();
+				int par = data.IndexOf('（');
+				if (par < 0) par = data.IndexOf('(');
 				if (par >= 0) data = data.Substring(0, par);
 				data = data.Replace("★", "").Replace("☆", "").Replace("🔥", "");
 				List<string> nums = new List<string>();
