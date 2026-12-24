@@ -14,6 +14,7 @@ using Microsoft.Maui.ApplicationModel.DataTransfer;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Internals;
 using Microsoft.Maui.Controls.Xaml;
+using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Controls.Xaml.Internals;
 using Microsoft.Maui.Graphics;
 using QFApp.Services.HeCai.mvcs.model;
@@ -479,6 +480,149 @@ public class TmToolStatisticationModeResultPage : _PageBase
 
 	private void me_Loaded(object sender, EventArgs e)
 	{
+	}
+
+	// ===== 用户要求：统计结果里加「按次数复制」按钮 —— 自己勾选要复制的 00次/01次/02次… 号码 =====
+	private Grid _groupWrap;
+	private bool _groupBtnAdded;
+
+	protected override void OnAppearing()
+	{
+		base.OnAppearing();
+		try
+		{
+			if (_groupBtnAdded) return;
+			if (Content is View orig)
+			{
+				_groupBtnAdded = true;
+				Grid wrap = new Grid();
+				wrap.Children.Add(orig);
+				Button b = new Button
+				{
+					Text = "按次数复制",
+					FontSize = 12,
+					HeightRequest = 32,
+					Padding = new Thickness(10, 0),
+					CornerRadius = 16,
+					BackgroundColor = Color.FromArgb("#2F6BFF"),
+					TextColor = Colors.White,
+					HorizontalOptions = LayoutOptions.End,
+					VerticalOptions = LayoutOptions.Start,
+					Margin = new Thickness(0, 8, 12, 0)
+				};
+				b.Clicked += async delegate { await PickGroupsCopyAsync(); };
+				wrap.Children.Add(b);
+				_groupWrap = wrap;
+				Content = wrap;
+			}
+		}
+		catch { }
+	}
+
+	private static List<(string count, string nums)> ParseNumberGroups(string text)
+	{
+		List<(string, string)> groups = new List<(string, string)>();
+		try
+		{
+			if (string.IsNullOrEmpty(text)) return groups;
+			foreach (string raw in text.Replace("\r", "").Split('\n'))
+			{
+				string line = raw.Trim();
+				int a = line.IndexOf('〖');
+				int b = line.IndexOf("次〗", StringComparison.Ordinal);
+				if (a < 0 || b <= a) continue;
+				int c = line.IndexOf(':', b);
+				if (c < 0) continue;
+				string cnt = line.Substring(a + 1, b - a - 1).Trim();
+				string data = line.Substring(c + 1);
+				int par = data.IndexOf('(');
+				if (par >= 0) data = data.Substring(0, par);
+				data = data.Replace("🔥", "").Replace("★", "").Replace("☆", "");
+				List<string> nums = new List<string>();
+				foreach (string tok in data.Split(new char[] { ' ', ',', '，', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+				{
+					string t = tok.Trim();
+					int v;
+					if (t.Length >= 1 && t.Length <= 2 && int.TryParse(t, out v)) nums.Add(v.ToString("00"));
+				}
+				if (nums.Count > 0) groups.Add((cnt, string.Join(" ", nums.ToArray())));
+			}
+		}
+		catch { }
+		return groups;
+	}
+
+	private async System.Threading.Tasks.Task PickGroupsCopyAsync()
+	{
+		try
+		{
+			List<(string count, string nums)> groups = ParseNumberGroups(getAllResult());
+			if (groups.Count == 0)
+			{
+				await ((IAlert)Toast.Make("没有可复制的号码", (ToastDuration)0, 14.0)).Show(default(CancellationToken));
+				return;
+			}
+			if (_groupWrap == null) return;
+			Grid overlay = new Grid { BackgroundColor = Color.FromArgb("#99000000"), ZIndex = 200 };
+			Border card = new Border
+			{
+				BackgroundColor = Colors.White,
+				StrokeThickness = 0,
+				StrokeShape = new RoundRectangle { CornerRadius = 16 },
+				Padding = new Thickness(16, 14, 16, 10),
+				WidthRequest = 300,
+				HorizontalOptions = LayoutOptions.Center,
+				VerticalOptions = LayoutOptions.Center
+			};
+			VerticalStackLayout v = new VerticalStackLayout { Spacing = 8 };
+			v.Children.Add(new Label { Text = "按次数复制", FontSize = 16, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1F2A36") });
+			v.Children.Add(new Label { Text = "勾选要复制的次数（可多选），只复制对应号码：", FontSize = 11, TextColor = Color.FromArgb("#6B7A8A") });
+			List<(CheckBox cb, string nums, string cnt)> checks = new List<(CheckBox, string, string)>();
+			VerticalStackLayout list = new VerticalStackLayout { Spacing = 2 };
+			foreach (var g in groups)
+			{
+				CheckBox cb = new CheckBox { IsChecked = false, VerticalOptions = LayoutOptions.Center };
+				string preview = g.nums.Length > 34 ? g.nums.Substring(0, 34) + "…" : g.nums;
+				HorizontalStackLayout row = new HorizontalStackLayout { Spacing = 4 };
+				row.Children.Add(cb);
+				row.Children.Add(new Label { Text = "〖" + g.count + "次〗 " + preview, FontSize = 12.5, TextColor = Color.FromArgb("#1F2A36"), VerticalOptions = LayoutOptions.Center });
+				list.Children.Add(row);
+				checks.Add((cb, g.nums, g.count));
+			}
+			v.Children.Add(new ScrollView { Content = list, MaximumHeightRequest = 300 });
+			Grid btns = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 4, 0, 0) };
+			btns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+			btns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+			Button okBtn = new Button { Text = "复制所选", FontSize = 13, HeightRequest = 38, CornerRadius = 10, BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White };
+			Button cancelBtn = new Button { Text = "取消", FontSize = 13, HeightRequest = 38, CornerRadius = 10, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
+			cancelBtn.Clicked += delegate { try { _groupWrap.Children.Remove(overlay); } catch { } };
+			okBtn.Clicked += async delegate
+			{
+				try
+				{
+					List<string> picked = new List<string>();
+					List<string> pickedCnt = new List<string>();
+					foreach (var c in checks) if (c.cb.IsChecked) { picked.Add(c.nums); pickedCnt.Add(c.cnt + "次"); }
+					if (picked.Count == 0)
+					{
+						await ((IAlert)Toast.Make("先勾选要复制的次数", (ToastDuration)0, 14.0)).Show(default(CancellationToken));
+						return;
+					}
+					string text = string.Join("\n", picked.ToArray());
+					await Clipboard.Default.SetTextAsync(text);
+					try { _groupWrap.Children.Remove(overlay); } catch { }
+					await ((IAlert)Toast.Make("已复制 " + string.Join("/", pickedCnt.ToArray()) + " 号码", (ToastDuration)0, 14.0)).Show(default(CancellationToken));
+				}
+				catch { }
+			};
+			btns.Add(okBtn, 0, 0);
+			btns.Add(cancelBtn, 1, 0);
+			v.Children.Add(btns);
+			card.Content = v;
+			overlay.Children.Add(card);
+			_groupWrap.Children.Add(overlay);
+		}
+		catch { }
 	}
 
 	private async void handlerRouteNotePage(object sender, TappedEventArgs e)
