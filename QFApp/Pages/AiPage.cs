@@ -1567,7 +1567,7 @@ public class AiPage : ContentPage
 	{
 		string baseP = AiKnowledge.Prompt();
 		string tools = "\n【本机工具：可直接调用，不要只给步骤、不要叫用户去别的窗口】\n"
-			+ "· 抓取源：list_sources 看现有类型/来源；ai_make_source 会调用抓取 AI 自动抓网页→生成多条正则→逐条测试→测通后直接保存成该类型来源（用户说“把这个网址加到某类型/帮我抓这个站”就直接用它，不要叫用户去抓取窗口弄样本）；scrape_kind 抓某类型并返回统计。\n"
+			+ "· 抓取源：list_sources 看现有类型/来源（含内置/已改/禁用）；ai_make_source 会调用抓取 AI 自动抓网页→生成多条正则→逐条测试→测通后直接保存；**改/替换已有来源的规则时，ai_make_source 带 replace=来源Id或名称（或 save_source_rule 自己写正则），测通后自动替换原规则并立即生效，不要让用户去抓取页手动改**（用户说“把这个网址加到某类型/帮我抓这个站/把 XX 的规则改成…”就直接用）；scrape_kind 抓某类型并返回统计。\n"
 			+ "· 计算：list_functions 看可用功能名；run_function 直接运行查询/验证/批量/号码统计/分组提取等功能；run_nq 跑 nq 脚本；verify_formulas 验证公式；draw_data 看开奖；refresh_draws 更新开奖。\n"
 			+ "· 保存：save_formula_library 把公式存进公式库。\n"
 			+ "· 流程：先 web_fetch 看网页内容；需要抓取就直接 ai_make_source 并等测试结果；需要计算就直接 run_function；完成后告诉用户做了什么、结果是什么。";
@@ -2027,9 +2027,40 @@ public class AiPage : ContentPage
 							["kind"] = new JsonObject { ["type"] = "string", ["description"] = "统计类型名，如 杀半波 / 杀一尾 / 平特一肖；留空则用抓取 AI 建议的类型" },
 							["want"] = new JsonObject { ["type"] = "string", ["description"] = "要抓什么（可选），如 绝杀半波的值、每期生肖" },
 							["period"] = new JsonObject { ["type"] = "integer", ["description"] = "测试目标期号，0=自动" },
-							["save"] = new JsonObject { ["type"] = "boolean", ["description"] = "测试通过后是否保存，默认 true" }
+							["save"] = new JsonObject { ["type"] = "boolean", ["description"] = "测试通过后是否保存，默认 true" },
+							["replace"] = new JsonObject { ["type"] = "string", ["description"] = "要替换/更新的现有抓取源：填来源 Id、名称或网址；留空=新增。测通后直接替换原规则并立即生效" }
 						},
 						["required"] = new JsonArray { "url" }
+					}
+				}
+			},
+			new JsonObject
+			{
+				["type"] = "function",
+				["function"] = new JsonObject
+				{
+					["name"] = "save_source_rule",
+					["description"] = "直接新增或替换一条抓取源规则（自己写/改正则时用）。先测试抓取，测通才保存；replace 填现有来源 Id/名称/网址则替换它的规则，留空=新增。保存后抓取页立即生效，不需要用户手动编辑。",
+					["parameters"] = new JsonObject
+					{
+						["type"] = "object",
+						["properties"] = new JsonObject
+						{
+							["replace"] = new JsonObject { ["type"] = "string", ["description"] = "现有来源 Id/名称/网址；留空=新增" },
+							["kind"] = new JsonObject { ["type"] = "string", ["description"] = "统计类型，如 七尾/平特一肖/三肖" },
+							["name"] = new JsonObject { ["type"] = "string", ["description"] = "来源名称" },
+							["url"] = new JsonObject { ["type"] = "string", ["description"] = "抓取网址" },
+							["list_pattern"] = new JsonObject { ["type"] = "string", ["description"] = "列表正则（可选）" },
+							["item_pattern"] = new JsonObject { ["type"] = "string", ["description"] = "正文正则（必填，命名组 value/zodiac/tails）" },
+							["content_pattern"] = new JsonObject { ["type"] = "string", ["description"] = "正文截取（可选）" },
+							["marker"] = new JsonObject { ["type"] = "string", ["description"] = "标记关键词（可选）" },
+							["headers"] = new JsonObject { ["type"] = "string", ["description"] = "请求头（可选，一行一个）" },
+							["cookies"] = new JsonObject { ["type"] = "string", ["description"] = "Cookie（可选）" },
+							["enabled"] = new JsonObject { ["type"] = "boolean", ["description"] = "是否启用，默认 true" },
+							["test"] = new JsonObject { ["type"] = "boolean", ["description"] = "保存前是否先测试抓取，默认 true" },
+							["period"] = new JsonObject { ["type"] = "integer", ["description"] = "测试目标期号，0=最新" }
+						},
+						["required"] = new JsonArray()
 					}
 				}
 			},
@@ -2155,6 +2186,26 @@ public class AiPage : ContentPage
 		}
 	}
 
+	/// <summary>按 Id / 名称 / 网址 找现有抓取源（主页 AI 替换规则用）。</summary>
+	private static ScrapeRuleStore.ScrapeRuleInfo FindSourceInfo(string key)
+	{
+		try
+		{
+			string k = (key ?? "").Trim();
+			if (k.Length == 0) return null;
+			List<ScrapeRuleStore.ScrapeRuleInfo> infos = ScrapeRuleStore.Infos();
+			ScrapeRuleStore.ScrapeRuleInfo hit = infos.FirstOrDefault(x => x.Rule != null && string.Equals(x.Rule.Id ?? "", k, StringComparison.OrdinalIgnoreCase));
+			if (hit != null) return hit;
+			hit = infos.FirstOrDefault(x => x.Rule != null && string.Equals(((x.Rule.Name ?? x.Rule.SourceName) ?? "").Trim(), k, StringComparison.OrdinalIgnoreCase));
+			if (hit != null) return hit;
+			hit = infos.FirstOrDefault(x => x.Rule != null && ((x.Rule.Name ?? x.Rule.SourceName) ?? "").IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0);
+			if (hit != null) return hit;
+			hit = infos.FirstOrDefault(x => x.Rule != null && string.Equals((x.Rule.Url ?? "").Trim(), k, StringComparison.OrdinalIgnoreCase));
+			return hit;
+		}
+		catch { return null; }
+	}
+
 	private async Task<string> RunToolAsync(string name, string argsJson)
 	{
 		try
@@ -2238,7 +2289,8 @@ public class AiPage : ContentPage
 					foreach (var info in g)
 					{
 						ScrapeRule r = info.Rule; if (r == null) continue;
-						sb.Append("  - ").Append(string.IsNullOrEmpty(r.Name) ? r.SourceName : r.Name).Append(" (").Append(r.Id).Append(") ").Append(r.Url).Append("\n");
+						string flags = (info.IsBuiltin ? (info.IsModified ? "已改" : "内置") : "自建") + (info.IsDisabled ? "·已禁用" : "");
+						sb.Append("  - ").Append(string.IsNullOrEmpty(r.Name) ? r.SourceName : r.Name).Append(" (").Append(r.Id).Append(") [").Append(flags).Append("] ").Append(r.Url).Append("\n");
 					}
 				}
 				return sb.Length == 0 ? "还没有抓取源" : Trunc(sb.ToString(), 6000);
@@ -2251,6 +2303,13 @@ public class AiPage : ContentPage
 				string want = ArgStr(a, "want").Trim();
 				int period = ArgInt(a, "period", 0);
 				bool save = ArgBool(a, "save", true);
+				string replace = ArgStr(a, "replace").Trim();
+				ScrapeRuleStore.ScrapeRuleInfo target = null;
+				if (replace.Length > 0)
+				{
+					target = FindSourceInfo(replace);
+					if (target == null) return "找不到要替换的抓取源「" + replace + "」；先 list_sources 看现有来源 Id/名称。";
+				}
 				ScrapeRuleAi.AiResult ar = await ScrapeRuleAi.GenerateAsync(url, want.Length > 0 ? want : ("抓取类型：" + kind), "", "", false, null, System.Threading.CancellationToken.None);
 				if (!ar.Ok) return "抓取 AI 失败：" + ar.Error;
 				List<string> fails = new List<string>();
@@ -2258,15 +2317,30 @@ public class AiPage : ContentPage
 				foreach (ScrapeRuleAi.Candidate c in ar.Candidates)
 				{
 					ci++;
-					ScrapeRule r = ScrapeRuleStore.TemplateFor(string.IsNullOrWhiteSpace(kind) ? (c.Kind ?? "") : kind);
-					r.Id = "";
-					r.Kind = string.IsNullOrWhiteSpace(kind) ? (string.IsNullOrWhiteSpace(c.Kind) ? "自定义" : c.Kind.Trim()) : kind;
-					r.Name = string.IsNullOrWhiteSpace(c.Name) ? ("AI-" + r.Kind) : c.Name.Trim();
-					r.Url = url;
-					r.ListPattern = (c.ListPattern ?? "").Trim();
-					r.ItemPattern = (c.ItemPattern ?? "").Trim();
-					r.ContentPattern = (c.ContentPattern ?? "").Trim();
-					r.Enabled = true;
+					ScrapeRule r;
+					if (target != null && target.Rule != null)
+					{
+						// 替换已有来源：保留 Id/名称/类型/其它配置，只更新网址与抓取规则
+						r = target.Rule.Clone();
+						if (!string.IsNullOrWhiteSpace(kind)) r.Kind = kind;
+						if (!string.IsNullOrWhiteSpace(url)) r.Url = url;
+						r.ListPattern = (c.ListPattern ?? "").Trim();
+						r.ItemPattern = (c.ItemPattern ?? "").Trim();
+						r.ContentPattern = (c.ContentPattern ?? "").Trim();
+						r.Enabled = true;
+					}
+					else
+					{
+						r = ScrapeRuleStore.TemplateFor(string.IsNullOrWhiteSpace(kind) ? (c.Kind ?? "") : kind);
+						r.Id = "";
+						r.Kind = string.IsNullOrWhiteSpace(kind) ? (string.IsNullOrWhiteSpace(c.Kind) ? "自定义" : c.Kind.Trim()) : kind;
+						r.Name = string.IsNullOrWhiteSpace(c.Name) ? ("AI-" + r.Kind) : c.Name.Trim();
+						r.Url = url;
+						r.ListPattern = (c.ListPattern ?? "").Trim();
+						r.ItemPattern = (c.ItemPattern ?? "").Trim();
+						r.ContentPattern = (c.ContentPattern ?? "").Trim();
+						r.Enabled = true;
+					}
 					string verr = ScrapeRuleStore.Validate(r);
 					if (verr.Length > 0) { fails.Add("候选" + ci + "(" + c.Name + ")：正则无效 " + verr); continue; }
 					SourceResult sr = await SourceScraper.TestAsync(r, null, System.Threading.CancellationToken.None);
@@ -2280,10 +2354,93 @@ public class AiPage : ContentPage
 					if (!save)
 						return "候选" + ci + " 测通（" + rows.Count + " 条）：" + c.Name + "，itemPattern=" + r.ItemPattern + "，样例：" + sample;
 					string aerr;
-					bool ok = ScrapeRuleStore.Add(r, out aerr);
-					return ok ? ("已保存抓取源「" + r.Name + "」到类型「" + r.Kind + "」（抓到 " + rows.Count + " 条，样例：" + sample + "）") : ("测通但保存失败：" + aerr);
+					bool ok = target != null
+						? ScrapeRuleStore.Update(r, out aerr)
+						: ScrapeRuleStore.Add(r, out aerr);
+					if (ok)
+					{
+						try { ScrapeRuleStore.UnhideKind(r.Kind); } catch { }
+						return (target != null
+							? "已替换抓取源「" + r.Name + "」（" + r.Id + "）的规则，类型「" + r.Kind + "」，立即生效"
+							: "已保存抓取源「" + r.Name + "」到类型「" + r.Kind + "」")
+							+ "（抓到 " + rows.Count + " 条，样例：" + sample + "）";
+					}
+					return "测通但保存失败：" + aerr;
 				}
 				return "抓取 AI 给了 " + ar.Candidates.Count + " 条候选但都没测通：" + Trunc(string.Join("\n", fails), 2500);
+			}
+			if (name == "save_source_rule")
+			{
+				string replace = ArgStr(a, "replace").Trim();
+				string kind = ArgStr(a, "kind").Trim();
+				string nm = ArgStr(a, "name").Trim();
+				string url = ArgStr(a, "url").Trim();
+				string lp = ArgStr(a, "list_pattern").Trim();
+				string ip = ArgStr(a, "item_pattern").Trim();
+				string cp = ArgStr(a, "content_pattern").Trim();
+				string mk = ArgStr(a, "marker").Trim();
+				string hd = ArgStr(a, "headers").Trim();
+				string ck = ArgStr(a, "cookies").Trim();
+				bool enabled = ArgBool(a, "enabled", true);
+				bool doTest = ArgBool(a, "test", true);
+				int period = ArgInt(a, "period", 0);
+				ScrapeRuleStore.ScrapeRuleInfo target = null;
+				if (replace.Length > 0)
+				{
+					target = FindSourceInfo(replace);
+					if (target == null || target.Rule == null) return "找不到要替换的抓取源「" + replace + "」；先 list_sources 看现有来源 Id/名称。";
+				}
+				ScrapeRule r;
+				if (target != null)
+				{
+					r = target.Rule.Clone();
+					if (url.Length > 0) r.Url = url;
+					if (nm.Length > 0) r.Name = nm;
+					if (kind.Length > 0) r.Kind = kind;
+					if (lp.Length > 0) r.ListPattern = lp;
+					if (ip.Length > 0) r.ItemPattern = ip;
+					if (cp.Length > 0) r.ContentPattern = cp;
+					if (mk.Length > 0) r.Marker = mk;
+					if (hd.Length > 0) r.Headers = hd;
+					if (ck.Length > 0) r.Cookies = ck;
+					r.Enabled = enabled;
+				}
+				else
+				{
+					string k = kind.Length > 0 ? kind : "自定义";
+					r = ScrapeRuleStore.TemplateFor(k);
+					r.Id = "";
+					r.Kind = k;
+					r.Name = nm.Length > 0 ? nm : ("AI-" + k);
+					r.Url = url;
+					if (lp.Length > 0) r.ListPattern = lp;
+					if (ip.Length > 0) r.ItemPattern = ip;
+					if (cp.Length > 0) r.ContentPattern = cp;
+					if (mk.Length > 0) r.Marker = mk;
+					if (hd.Length > 0) r.Headers = hd;
+					if (ck.Length > 0) r.Cookies = ck;
+					r.Enabled = enabled;
+				}
+				string verr = ScrapeRuleStore.Validate(r);
+				if (verr.Length > 0) return "规则校验失败：" + verr;
+				List<StatRow> rows = new List<StatRow>();
+				string terr = "";
+				if (doTest)
+				{
+					SourceResult sr = await SourceScraper.TestAsync(r, null, System.Threading.CancellationToken.None);
+					terr = sr.Error ?? "";
+					rows = period > 0 ? sr.Rows.FindAll(x => x.Period == period) : sr.Rows;
+					if (string.IsNullOrEmpty(terr) && rows.Count == 0) terr = "没抓到数据";
+				}
+				if (doTest && (!string.IsNullOrEmpty(terr) || rows.Count == 0))
+					return "测试没通过，未保存：" + (terr.Length > 0 ? terr : "没抓到数据") + "（规则：" + r.ItemPattern + "）";
+				string serr;
+				bool ok = target != null ? ScrapeRuleStore.Update(r, out serr) : ScrapeRuleStore.Add(r, out serr);
+				if (!ok) return "保存失败：" + serr;
+				try { ScrapeRuleStore.UnhideKind(r.Kind); } catch { }
+				string sample = rows.Count > 0 ? ("；样例：" + string.Join("；", rows.Take(3).Select(x => x.Period + "期 " + x.Value))) : "";
+				return (target != null ? "已替换抓取源「" + r.Name + "」（" + r.Id + "）的规则" : "已新增抓取源「" + r.Name + "」（" + r.Id + "）")
+					+ "，类型「" + r.Kind + "」，立即生效（抓到 " + rows.Count + " 条" + sample + "）";
 			}
 			if (name == "scrape_kind")
 			{
