@@ -111,6 +111,29 @@ namespace QFApp.Pages
 			Build();
 		}
 
+		/// <summary>
+		/// 给「三肖统计」等页面内嵌历史记录用：不在这个页面里显示，只把卡片列表建成一个 View 返回。
+		/// 复用本页的卡片渲染（🔥标记、命中颜色、统计/不统计等），开过的记录保持原颜色，
+		/// 还没开奖的预测期整张卡文字标红。
+		/// </summary>
+		public View BuildInlineHistory(string kind, int maxCards = 30)
+		{
+			try
+			{
+				_kind = QueryKind(kind);
+				_hideStats = false;
+				_showExcluded = false;
+				_cardShow = Math.Max(1, maxCards);
+				_cardsHost = new VerticalStackLayout { Spacing = 8 };
+				BuildCards(CurrentEntries());
+				return _cardsHost;
+			}
+			catch
+			{
+				return new VerticalStackLayout();
+			}
+		}
+
 		/// <summary>把类型条定位到进入时的类型（找不到就保持第一个）。</summary>
 		private void ApplyInitialKind()
 		{
@@ -1183,6 +1206,8 @@ namespace QFApp.Pages
 				if (tailKind) specialTail = Zodiac345Store.SpecialTail(period, year);
 				else sx = Zodiac345Store.SpecialZodiac(period, year);
 			}
+			// 用户要求：还没开奖的「预测期」整张卡标红；已经开过的记录保持原来的颜色。
+			bool forecast = period > 0 && (tailKind ? specialTail < 0 : sx.Length == 0);
 			// ★ 最多 1 个：只标本期特肖（一肖/3-5肖）或本期特码尾（七尾），不标平码、不标全部。
 			HashSet<string> drawn = new HashSet<string>();
 			if (sx.Length > 0) drawn.Add(sx);
@@ -1454,8 +1479,41 @@ namespace QFApp.Pages
 			};
 			v.Children.Add(cardToStats);
 
+			if (forecast)
+			{
+				try
+				{
+					card.Stroke = Color.FromArgb("#FF3B30");
+					TintForecast(v);
+				}
+				catch { }
+			}
+
 			card.Content = v;
 			return card;
+		}
+
+		/// <summary>把一张卡里的文字全部染红（未开奖的预测期用）。</summary>
+		private static void TintForecast(Element el)
+		{
+			try
+			{
+				if (el == null) return;
+				Color red = Color.FromArgb("#FF3B30");
+				if (el is Label lbl) { lbl.TextColor = red; }
+				else if (el is Button btn) { btn.TextColor = red; }
+				if (el is Layout layout)
+				{
+					foreach (Microsoft.Maui.IView ch in layout.Children)
+					{
+						if (ch is Element ce) TintForecast(ce);
+					}
+				}
+				if (el is ContentView cv && cv.Content is Element c1) TintForecast(c1);
+				if (el is Border bd && bd.Content is Element c2) TintForecast(c2);
+				if (el is ScrollView sv && sv.Content is Element c3) TintForecast(c3);
+			}
+			catch { }
 		}
 
 

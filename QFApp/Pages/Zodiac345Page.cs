@@ -42,7 +42,7 @@ public class Zodiac345Page : ContentPage
 	private readonly Label _qiNote = new() { FontSize = 11, TextColor = Color.FromArgb("#8A97A5"), LineBreakMode = LineBreakMode.WordWrap, Margin = new Thickness(4, 0, 4, 2) };
 	private readonly Label _status = new() { Text = "准备就绪", FontSize = 11, TextColor = Color.FromArgb("#8A97A5") };
 	private readonly Label _headLabel = new() { Text = "🐲 在线抓取统计", FontSize = 18, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1F2A36"), VerticalOptions = LayoutOptions.Center };
-	private readonly Editor _out = new() { IsReadOnly = true, FontSize = 11, FontFamily = "Menlo", BackgroundColor = Colors.White, HeightRequest = 520 };
+	private readonly Editor _out = new() { IsReadOnly = true, FontSize = 11, FontFamily = "Menlo", BackgroundColor = Colors.White, HeightRequest = 200 };
 	private readonly Picker _kind = new() { Title = "肖数" };
 	/// <summary>统计类型：三/四/五肖（ar_list 全量）、一肖（多源）、七尾（多源），以及抓取源里自定义的任意类型。</summary>
 	private readonly Picker _mode = new() { Title = "统计类型" };
@@ -75,6 +75,7 @@ public class Zodiac345Page : ContentPage
 	/// XyProgress.Checkpoint() 真的停，中断靠 CTS + Checkpoint 抛异常真的断。
 	/// </summary>
 	private CalcProgressCard _calcCard;
+	private VerticalStackLayout _histInlineHost;
 	private int _pageNo;
 	/// <summary>三四五肖列表页上限：源码列表地址 /p/{0}.html 从 1 翻到 40。</summary>
 	private const int MaxListPages = 40;
@@ -360,6 +361,11 @@ public class Zodiac345Page : ContentPage
 		_failPanel = new VerticalStackLayout { Spacing = 6, IsVisible = false };
 		root.Children.Add(_failPanel);
 		root.Children.Add(_out);
+
+		// 用户要求：结果框下面直接显示历史记录（不用再点进历史页）；未开奖的预测期标红
+		root.Children.Add(new Label { Text = "📜 历史记录（最新在上；未开奖的预测期标红）", FontSize = 13, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1F2A36"), Margin = new Thickness(0, 8, 0, 0) });
+		_histInlineHost = new VerticalStackLayout { Spacing = 8 };
+		root.Children.Add(_histInlineHost);
 		Content = new ScrollView { Content = root };
 
 		_mode.SelectedIndexChanged += delegate { if (!_rebuildingModes) { RebuildModeChips(); ApplyMode(); } };
@@ -770,11 +776,38 @@ public class Zodiac345Page : ContentPage
 			RefreshModeList();
 			_ = UpdateQiAsync();
 			if (IsMultiMode) RebuildSources();
+			_ = ReloadInlineHistoryAsync();
 		}
 		catch
 		{
 		}
 		QFApp.Services.UiPerf.End("生肖345页", __uiT);
+	}
+
+	/// <summary>刷新页面内嵌的历史记录：先确保开奖库（含每日六合彩兜底）已就绪，再渲染最新 30 条。</summary>
+	private async System.Threading.Tasks.Task ReloadInlineHistoryAsync()
+	{
+		try
+		{
+			await DrawStore.LoadAsync(false);
+			try { await Zodiac345Store.EnsureFallbackDrawsAsync(); } catch { }
+		}
+		catch { }
+		ReloadInlineHistory();
+	}
+
+	private void ReloadInlineHistory()
+	{
+		try
+		{
+			if (_histInlineHost == null) return;
+			string kind = CurrentKind;
+			_histInlineHost.Children.Clear();
+			Zodiac345HistoryPage hp = new Zodiac345HistoryPage(kind);
+			View view = hp.BuildInlineHistory(kind, 30);
+			_histInlineHost.Children.Add(view);
+		}
+		catch { }
 	}
 
 	/// <summary>期数框必须有值：读取中… → 最新开出期；无数据 → 无数据并禁用抓取。</summary>
@@ -925,6 +958,7 @@ public class Zodiac345Page : ContentPage
 		{
 		}
 		if (_calcCard != null) _calcCard.Hide();
+		_ = ReloadInlineHistoryAsync();
 		try
 		{
 			_kind.IsEnabled = !multi;
@@ -1623,6 +1657,7 @@ public class Zodiac345Page : ContentPage
 				if (hist.Length > 0)
 				{
 					string savedHist = Zodiac345Store.SaveCustom(StoreKind(kind), r.Period, hist.ToString());
+					try { ReloadInlineHistory(); } catch { }
 					if (string.IsNullOrEmpty(savedHist)) { _status.Text = "历史保存失败：写文件失败"; _status.TextColor = Color.FromArgb("#FF3B30"); }
 					else {
 						_status.Text += Zodiac345Store.LastSaveDuplicate
@@ -1664,6 +1699,7 @@ public class Zodiac345Page : ContentPage
 
 			// 一肖/七尾各自一个文件名前缀，和三肖/四肖/五肖的存档混不起来（同目录 XY\三肖统计\）
 			string saved = Zodiac345Store.Save(r.Period > 0 ? r.Period + "期" : _ql, text, kind);
+			try { ReloadInlineHistory(); } catch { }
 
 			_status.Text = "✓ " + _ql + " " + kind + " " + rows + " 条";
 			if (fails > 0) _status.Text += "（失败 " + fails + "）";
@@ -1801,6 +1837,7 @@ public class Zodiac345Page : ContentPage
 			// 分开存档：三肖 → 自定义统计\三肖，四肖 → 自定义统计\四肖，五肖 → 自定义统计\五肖
 			string saved = QFApp.Services.Zodiac345Store.SaveCustom(kind, qi, final);
 			if (string.IsNullOrEmpty(saved)) saved = QFApp.Services.Zodiac345Store.Save(_ql, final, kind);
+			try { ReloadInlineHistory(); } catch { }
 
 			_status.Text = "✓ " + _ql + " " + kind + " " + _data[cnt].Count + " 人 已复制";
 			if (!string.IsNullOrEmpty(saved)) _status.Text += "　已存档";
