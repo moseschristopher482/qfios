@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.CodeDom.Compiler;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -17,6 +17,7 @@ using Microsoft.Maui.Controls.Xaml;
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Controls.Xaml.Internals;
 using Microsoft.Maui.Graphics;
+using Microsoft.Maui.Layouts;
 using QFApp.Services.HeCai.mvcs.model;
 using QFApp.Services.HeCai.mvcs.model.tm_tool;
 using QFApp.Services.HeCai.mvcs.view.componts;
@@ -482,147 +483,224 @@ public class TmToolStatisticationModeResultPage : _PageBase
 	{
 	}
 
-	// ===== 用户要求：统计结果里加「按次数复制」按钮 —— 自己勾选要复制的 00次/01次/02次… 号码 =====
-	private Grid _groupWrap;
-	private bool _groupBtnAdded;
+	// ===== 用户要求：统计结果每一条「〖N次〗」后面都带一个「复制」按钮，自己点哪条复制哪条 =====
+	private bool _customBuilt;
 
 	protected override void OnAppearing()
 	{
 		base.OnAppearing();
 		try
 		{
-			if (_groupBtnAdded) return;
-			if (Content is View orig)
-			{
-				_groupBtnAdded = true;
-				Grid wrap = new Grid();
-				wrap.Children.Add(orig);
-				Button b = new Button
-				{
-					Text = "按次数复制",
-					FontSize = 12,
-					HeightRequest = 32,
-					Padding = new Thickness(10, 0),
-					CornerRadius = 16,
-					BackgroundColor = Color.FromArgb("#2F6BFF"),
-					TextColor = Colors.White,
-					HorizontalOptions = LayoutOptions.End,
-					VerticalOptions = LayoutOptions.Start,
-					Margin = new Thickness(0, 8, 12, 0)
-				};
-				b.Clicked += async delegate { await PickGroupsCopyAsync(); };
-				wrap.Children.Add(b);
-				_groupWrap = wrap;
-				Content = wrap;
-			}
+			if (_customBuilt) return;
+			_customBuilt = true;
+			Content = BuildResultUi();
 		}
 		catch { }
 	}
 
-	private static List<(string count, string nums)> ParseNumberGroups(string text)
+	/// <summary>截取一条「〖N次〗:号码…」里的纯号码（去 🔥/★/☆/括号/共N码）。</summary>
+	private static string GroupNumbers(string line)
 	{
-		List<(string, string)> groups = new List<(string, string)>();
 		try
 		{
-			if (string.IsNullOrEmpty(text)) return groups;
-			foreach (string raw in text.Replace("\r", "").Split('\n'))
+			if (string.IsNullOrEmpty(line)) return "";
+			int a = line.IndexOf('〖');
+			int b = line.IndexOf("次〗", StringComparison.Ordinal);
+			if (a < 0 || b <= a) return "";
+			int c = line.IndexOf(':', b);
+			if (c < 0) return "";
+			string data = line.Substring(c + 1);
+			int par = data.IndexOf('(');
+			if (par >= 0) data = data.Substring(0, par);
+			data = data.Replace("🔥", "").Replace("★", "").Replace("☆", "");
+			List<string> nums = new List<string>();
+			foreach (string tok in data.Split(new char[] { ' ', ',', '，', '\t' }, StringSplitOptions.RemoveEmptyEntries))
 			{
-				string line = raw.Trim();
-				int a = line.IndexOf('〖');
-				int b = line.IndexOf("次〗", StringComparison.Ordinal);
-				if (a < 0 || b <= a) continue;
-				int c = line.IndexOf(':', b);
-				if (c < 0) continue;
-				string cnt = line.Substring(a + 1, b - a - 1).Trim();
-				string data = line.Substring(c + 1);
-				int par = data.IndexOf('(');
-				if (par >= 0) data = data.Substring(0, par);
-				data = data.Replace("🔥", "").Replace("★", "").Replace("☆", "");
-				List<string> nums = new List<string>();
-				foreach (string tok in data.Split(new char[] { ' ', ',', '，', '\t' }, StringSplitOptions.RemoveEmptyEntries))
-				{
-					string t = tok.Trim();
-					int v;
-					if (t.Length >= 1 && t.Length <= 2 && int.TryParse(t, out v)) nums.Add(v.ToString("00"));
-				}
-				if (nums.Count > 0) groups.Add((cnt, string.Join(" ", nums.ToArray())));
+				string t = tok.Trim();
+				int v;
+				if (t.Length >= 1 && t.Length <= 2 && int.TryParse(t, out v)) nums.Add(v.ToString("00"));
 			}
+			return string.Join(" ", nums.ToArray());
 		}
-		catch { }
-		return groups;
+		catch { return ""; }
 	}
 
-	private async System.Threading.Tasks.Task PickGroupsCopyAsync()
+	private async System.Threading.Tasks.Task CopyGroupLineAsync(string line, string count)
 	{
 		try
 		{
-			List<(string count, string nums)> groups = ParseNumberGroups(getAllResult());
-			if (groups.Count == 0)
+			string nums = GroupNumbers(line);
+			if (nums.Length == 0)
 			{
-				await ((IAlert)Toast.Make("没有可复制的号码", (ToastDuration)0, 14.0)).Show(default(CancellationToken));
+				await ((IAlert)Toast.Make("这行没有可复制的号码", (ToastDuration)0, 14.0)).Show(default(CancellationToken));
 				return;
 			}
-			if (_groupWrap == null) return;
-			Grid overlay = new Grid { BackgroundColor = Color.FromArgb("#99000000"), ZIndex = 200 };
-			Border card = new Border
-			{
-				BackgroundColor = Colors.White,
-				StrokeThickness = 0,
-				StrokeShape = new RoundRectangle { CornerRadius = 16 },
-				Padding = new Thickness(16, 14, 16, 10),
-				WidthRequest = 300,
-				HorizontalOptions = LayoutOptions.Center,
-				VerticalOptions = LayoutOptions.Center
-			};
-			VerticalStackLayout v = new VerticalStackLayout { Spacing = 8 };
-			v.Children.Add(new Label { Text = "按次数复制", FontSize = 16, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1F2A36") });
-			v.Children.Add(new Label { Text = "勾选要复制的次数（可多选），只复制对应号码：", FontSize = 11, TextColor = Color.FromArgb("#6B7A8A") });
-			List<(CheckBox cb, string nums, string cnt)> checks = new List<(CheckBox, string, string)>();
-			VerticalStackLayout list = new VerticalStackLayout { Spacing = 2 };
-			foreach (var g in groups)
-			{
-				CheckBox cb = new CheckBox { IsChecked = false, VerticalOptions = LayoutOptions.Center };
-				string preview = g.nums.Length > 34 ? g.nums.Substring(0, 34) + "…" : g.nums;
-				HorizontalStackLayout row = new HorizontalStackLayout { Spacing = 4 };
-				row.Children.Add(cb);
-				row.Children.Add(new Label { Text = "〖" + g.count + "次〗 " + preview, FontSize = 12.5, TextColor = Color.FromArgb("#1F2A36"), VerticalOptions = LayoutOptions.Center });
-				list.Children.Add(row);
-				checks.Add((cb, g.nums, g.count));
-			}
-			v.Children.Add(new ScrollView { Content = list, MaximumHeightRequest = 300 });
-			Grid btns = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 4, 0, 0) };
-			btns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-			btns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-			Button okBtn = new Button { Text = "复制所选", FontSize = 13, HeightRequest = 38, CornerRadius = 10, BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White };
-			Button cancelBtn = new Button { Text = "取消", FontSize = 13, HeightRequest = 38, CornerRadius = 10, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
-			cancelBtn.Clicked += delegate { try { _groupWrap.Children.Remove(overlay); } catch { } };
-			okBtn.Clicked += async delegate
-			{
-				try
-				{
-					List<string> picked = new List<string>();
-					List<string> pickedCnt = new List<string>();
-					foreach (var c in checks) if (c.cb.IsChecked) { picked.Add(c.nums); pickedCnt.Add(c.cnt + "次"); }
-					if (picked.Count == 0)
-					{
-						await ((IAlert)Toast.Make("先勾选要复制的次数", (ToastDuration)0, 14.0)).Show(default(CancellationToken));
-						return;
-					}
-					string text = string.Join("\n", picked.ToArray());
-					await Clipboard.Default.SetTextAsync(text);
-					try { _groupWrap.Children.Remove(overlay); } catch { }
-					await ((IAlert)Toast.Make("已复制 " + string.Join("/", pickedCnt.ToArray()) + " 号码", (ToastDuration)0, 14.0)).Show(default(CancellationToken));
-				}
-				catch { }
-			};
-			btns.Add(okBtn, 0, 0);
-			btns.Add(cancelBtn, 1, 0);
-			v.Children.Add(btns);
-			card.Content = v;
-			overlay.Children.Add(card);
-			_groupWrap.Children.Add(overlay);
+			await Clipboard.Default.SetTextAsync(nums);
+			await ((IAlert)Toast.Make("已复制 " + count + "次 号码", (ToastDuration)0, 14.0)).Show(default(CancellationToken));
 		}
 		catch { }
+	}
+
+	private View BuildResultUi()
+	{
+		Grid root = new Grid { BackgroundColor = Colors.White };
+		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+		// 顶部：返回 + 标题
+		Grid top = new Grid { ColumnSpacing = 6, Padding = new Thickness(8, 8, 8, 4) };
+		top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		Button back = new Button { Text = "‹ 返回", FontSize = 14, HeightRequest = 34, Padding = new Thickness(8, 0), BackgroundColor = Colors.Transparent, TextColor = Color.FromArgb("#2F6BFF") };
+		back.Clicked += async delegate { try { await HeCaiNav.BackAsync(); } catch { try { await Navigation.PopAsync(); } catch { } } };
+		top.Add(back, 0, 0);
+		top.Add(new Label { Text = "统计结果", FontSize = 17, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1F2A36"), VerticalOptions = LayoutOptions.Center, HorizontalOptions = LayoutOptions.Center }, 1, 0);
+		root.Add(top, 0, 0);
+
+		// 统计结果正文：每条 〖N次〗 后面一个「复制」按钮
+		VerticalStackLayout body = new VerticalStackLayout { Spacing = 4, Padding = new Thickness(14, 4, 10, 16) };
+		try
+		{
+			ObservableCollection<StatisticationItemModel> items = MyGlobalData.Instance.TmpResultModelList;
+			bool firstItem = true;
+			foreach (StatisticationItemModel it in items)
+			{
+				if (it == null || string.IsNullOrEmpty(it.Result)) continue;
+				if (!firstItem) body.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#E8ECF1"), Margin = new Thickness(0, 10, 0, 8) });
+				firstItem = false;
+				foreach (string raw in it.Result.Replace("\r", "").Split('\n'))
+				{
+					string line = raw.TrimEnd();
+					if (line.Trim().Length == 0) continue;
+					bool isStat = line.IndexOf('〖') >= 0 && line.IndexOf("次〗", StringComparison.Ordinal) > 0;
+					if (isStat)
+					{
+						// 用户要求：复制按钮紧跟在每行末尾「（共N码）」后面 —— 用 FlexLayout 让号码自然换行，按钮接在（共N码）之后
+						int aa0 = line.IndexOf('〖');
+						int bb0 = line.IndexOf("次〗", StringComparison.Ordinal);
+						string cnt0 = (aa0 >= 0 && bb0 > aa0) ? line.Substring(aa0 + 1, bb0 - aa0 - 1).Trim() : "";
+						int c0 = line.IndexOf(':', bb0 >= 0 ? bb0 : 0);
+						string prefix = c0 >= 0 ? line.Substring(0, c0 + 1) : line;
+						string rest = c0 >= 0 ? line.Substring(c0 + 1).Trim() : "";
+						int par0 = rest.IndexOf('（');
+						if (par0 < 0) par0 = rest.IndexOf('(');
+						string bodyNums = par0 >= 0 ? rest.Substring(0, par0).Trim() : rest;
+						string suffix = par0 >= 0 ? rest.Substring(par0).Trim() : "";
+						FlexLayout flow = new FlexLayout
+						{
+							Wrap = FlexWrap.Wrap,
+							Direction = FlexDirection.Row,
+							AlignItems = FlexAlignItems.Center,
+							JustifyContent = FlexJustify.Start,
+							Margin = new Thickness(0, 2, 0, 4)
+						};
+						flow.Children.Add(new Label { Text = prefix, FontSize = 15, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1F2A36"), Margin = new Thickness(0, 2, 6, 2) });
+						foreach (string tok in bodyNums.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+						{
+							flow.Children.Add(new Label { Text = tok, FontSize = 15, TextColor = Color.FromArgb("#1F2A36"), Margin = new Thickness(0, 3, 6, 3) });
+						}
+						if (suffix.Length > 0)
+							flow.Children.Add(new Label { Text = suffix, FontSize = 15, TextColor = Color.FromArgb("#1F2A36"), Margin = new Thickness(0, 3, 4, 3) });
+						Button cp = new Button
+						{
+							Text = "复制",
+							FontSize = 11,
+							HeightRequest = 28,
+							Padding = new Thickness(9, 0),
+							CornerRadius = 7,
+							BackgroundColor = Color.FromArgb("#EAF1FF"),
+							TextColor = Color.FromArgb("#1B3A8B"),
+							VerticalOptions = LayoutOptions.Center,
+							Margin = new Thickness(0, 1, 0, 1)
+						};
+						string capturedLine = line, capturedCnt = cnt0;
+						cp.Clicked += async delegate { await CopyGroupLineAsync(capturedLine, capturedCnt); };
+						flow.Children.Add(cp);
+						body.Children.Add(flow);
+					}
+					else
+					{
+						bool isTitle = line.StartsWith("预测期号") || line.StartsWith("📅");
+						bool isSub = line.StartsWith("彩种") || line.StartsWith("类型");
+						bool isHead = line.StartsWith("【");
+						bool isSep = line.StartsWith("──");
+						body.Children.Add(new Label
+						{
+							Text = line,
+							FontSize = isTitle ? 17 : (isHead ? 15.5 : 15),
+							FontAttributes = (isTitle || isHead) ? FontAttributes.Bold : FontAttributes.None,
+							TextColor = isSep ? Color.FromArgb("#8A97A5") : (isSub ? Color.FromArgb("#1F2A36") : Color.FromArgb("#1F2A36")),
+							LineBreakMode = LineBreakMode.WordWrap,
+							Margin = new Thickness(0, isHead ? 8 : 0, 0, 0)
+						});
+					}
+				}
+			}
+		}
+		catch { }
+		ScrollView scroll = new ScrollView { Content = body };
+		root.Add(scroll, 0, 1);
+
+		// 底部：+备忘 / 重置 / 复制 / 分享
+		Grid bottom = new Grid { ColumnSpacing = 0, Padding = new Thickness(8, 4, 8, 8) };
+		for (int i = 0; i < 4; i++) bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		Button noteBtn = new Button { Text = "+备忘", FontSize = 14, HeightRequest = 42, BackgroundColor = Colors.Transparent, TextColor = Color.FromArgb("#2A9D8F") };
+		noteBtn.Clicked += async delegate
+		{
+			try
+			{
+				string all = getAllResult();
+				if (!string.IsNullOrEmpty(all)) { NoteBookModel.Instance.Add(all); NoteBookModel.Instance.Save(); }
+			}
+			catch { }
+			await System.Threading.Tasks.Task.CompletedTask;
+		};
+		Button resetBtn = new Button { Text = "重置", FontSize = 14, HeightRequest = 42, BackgroundColor = Colors.Transparent, TextColor = Color.FromArgb("#7B3FF2") };
+		resetBtn.Clicked += delegate
+		{
+			try
+			{
+				foreach (StatisticationItemModel it in MyGlobalData.Instance.TmpResultModelList)
+				{
+					if (it != null && !string.IsNullOrEmpty(it.ResetResult)) it.Result = it.ResetResult;
+				}
+				_customBuilt = false;
+				Content = BuildResultUi();
+			}
+			catch { }
+		};
+		Button copyBtn = new Button { Text = "复制", FontSize = 14, HeightRequest = 42, BackgroundColor = Colors.Transparent, TextColor = Color.FromArgb("#D9534F") };
+		copyBtn.Clicked += async delegate
+		{
+			try
+			{
+				string nums = StatisticationItemModel.NumbersOnly(getAllResult());
+				if (nums.Length > 0)
+				{
+					await Clipboard.Default.SetTextAsync(nums);
+					await ((IAlert)Toast.Make("已复制号码", (ToastDuration)0, 14.0)).Show(default(CancellationToken));
+				}
+			}
+			catch { }
+		};
+		Button shareBtn = new Button { Text = "分享", FontSize = 14, HeightRequest = 42, BackgroundColor = Colors.Transparent, TextColor = Color.FromArgb("#1B3A8B") };
+		shareBtn.Clicked += async delegate
+		{
+			try
+			{
+				string all = getAllResult();
+				if (!string.IsNullOrEmpty(all))
+					await Share.Default.RequestAsync(new ShareTextRequest { Title = "统计结果", Text = all, Subject = "" });
+			}
+			catch { }
+		};
+		bottom.Add(noteBtn, 0, 0);
+		bottom.Add(resetBtn, 1, 0);
+		bottom.Add(copyBtn, 2, 0);
+		bottom.Add(shareBtn, 3, 0);
+		root.Add(bottom, 0, 2);
+		return root;
 	}
 
 	private async void handlerRouteNotePage(object sender, TappedEventArgs e)
