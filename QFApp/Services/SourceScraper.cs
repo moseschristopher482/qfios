@@ -622,11 +622,6 @@ public static class SourceScraper
 	/// <summary>列表分页（p/{page}.html）：逐页抓人名链接 → 并发 4 进详情解析目标期 → 去重 → 六六风起即停。</summary>
 	private static async Task ScrapePagedListAsync(ScrapeRule rule, SourceResult sr, IProgress<string> progress, CancellationToken ct)
 	{
-		int pageFrom = 1, pageTo = 4;
-		var pm = Regex.Match(rule.Url, @"p/(?<p>\d+)\.html");
-		if (pm.Success) int.TryParse(pm.Groups["p"].Value, out pageFrom);
-		if (pageFrom < 1) pageFrom = 1;
-		pageTo = pageFrom + 3;
 		Regex listRe = BuildRegex(rule.ListPattern, null);
 		if (listRe == null) { sr.Error = "列表正则无效"; return; }
 		List<ListItem> items = new List<ListItem>();
@@ -634,42 +629,63 @@ public static class SourceScraper
 		int pagesDone = 0;
 		List<string> pageCounts = new List<string>();
 		bool stop = false;
-		for (int page = pageFrom; page <= pageTo && !stop; page++)
+		// 一个来源可以合并两个列表（Url + Url2，如 5705755 的高手九肖 id/77 + 独家九肖 id/81）
+		List<string> templates = new List<string>();
+		if (!string.IsNullOrEmpty(rule.Url)) templates.Add(rule.Url);
+		if (!string.IsNullOrEmpty(rule.Url2)) templates.Add(rule.Url2);
+		for (int ti = 0; ti < templates.Count && !stop; ti++)
 		{
-			string listUrl = rule.Url.Replace("{page}", page.ToString());
-			string html = null;
-			try
+			string tpl = templates[ti];
+			string listTag = templates.Count > 1 ? (ti == 0 ? "列表1" : "列表2") : "";
+			int pageFrom = 1, pageTo = 4;
+			var pm = Regex.Match(tpl, @"p/(?<p>\d+)\.html");
+			if (pm.Success) int.TryParse(pm.Groups["p"].Value, out pageFrom);
+			if (pageFrom < 1) pageFrom = 1;
+			pageTo = pageFrom + 3;
+			if (tpl.Contains("{page}") && rule.ListMaxPages > 0 && rule.ListMaxPages < 50)
 			{
-				using (CancellationTokenSource dts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+				pageFrom = 1;
+				pageTo = Math.Min(rule.ListMaxPages, 20);
+			}
+			for (int page = pageFrom; page <= pageTo && !stop; page++)
+			{
+				string listUrl = tpl.Replace("{page}", page.ToString());
+				string html = null;
+				try
 				{
-					dts.CancelAfter(TimeSpan.FromSeconds(15));
-					html = await GetAsync(listUrl, dts.Token, "列表页", rule);
+					using (CancellationTokenSource dts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+					{
+						dts.CancelAfter(TimeSpan.FromSeconds(15));
+						html = await GetAsync(listUrl, dts.Token, "列表页", rule);
+					}
 				}
+				catch (Exception ex)
+				{
+					if (page > pageFrom) break;   // 翻到后面没了就算了，不当失败
+					sr.Fails.Add(new StatFail { Source = rule.Name, Period = page, Title = listTag + "第 " + page + " 页", Url = listUrl, Reason = "列表页失败：" + Describe(ex) });
+					continue;
+				}
+				pagesDone++;
+				int before = items.Count;
+				foreach (Match m in listRe.Matches(html ?? ""))
+				{
+					string href = m.Groups["url"].Success ? m.Groups["url"].Value : (m.Groups.Count > 1 ? m.Groups[1].Value : "");
+					if (string.IsNullOrEmpty(href)) continue;
+					string title = m.Groups["title"].Success ? m.Groups["title"].Value : (m.Groups.Count > 2 ? m.Groups[2].Value : "");
+					title = CleanText(title);
+					string abs;
+					try { abs = new Uri(new Uri(listUrl), WebUtility.HtmlDecode(href)).ToString(); } catch { abs = href; }
+					if (!seenPeople.Add(title + "|" + abs)) continue;
+					bool isLast = title.IndexOf("六六风起", StringComparison.Ordinal) >= 0;
+					items.Add(new ListItem { Url = abs, Title = title, Period = page });
+					if (isLast) { stop = true; break; }
+				}
+				int added = items.Count - before;
+				pageCounts.Add(listTag + "第" + page + "页 " + added + " 人");
+				progress?.Report("  " + rule.Name + "：" + listTag + "第 " + page + " 页 +" + added + " 人");
+				try { await Task.Delay(300, ct); } catch (OperationCanceledException) { throw; }
+				if (added == 0 && page > pageFrom) break;
 			}
-			catch (Exception ex)
-			{
-				sr.Fails.Add(new StatFail { Source = rule.Name, Period = page, Title = "第 " + page + " 页", Url = listUrl, Reason = "列表页失败：" + Describe(ex) });
-				continue;
-			}
-			pagesDone++;
-			int before = items.Count;
-			foreach (Match m in listRe.Matches(html ?? ""))
-			{
-				string href = m.Groups["url"].Success ? m.Groups["url"].Value : (m.Groups.Count > 1 ? m.Groups[1].Value : "");
-				if (string.IsNullOrEmpty(href)) continue;
-				string title = m.Groups["title"].Success ? m.Groups["title"].Value : (m.Groups.Count > 2 ? m.Groups[2].Value : "");
-				title = CleanText(title);
-				string abs;
-				try { abs = new Uri(new Uri(listUrl), WebUtility.HtmlDecode(href)).ToString(); } catch { abs = href; }
-				if (!seenPeople.Add(title + "|" + abs)) continue;
-				bool isLast = title.IndexOf("六六风起", StringComparison.Ordinal) >= 0;
-				items.Add(new ListItem { Url = abs, Title = title, Period = page });
-				if (isLast) { stop = true; break; }
-			}
-			int added = items.Count - before;
-			pageCounts.Add("第" + page + "页 " + added + " 人");
-			progress?.Report("  " + rule.Name + "：第 " + page + " 页 +" + added + " 人");
-			try { await Task.Delay(300, ct); } catch (OperationCanceledException) { throw; }
 		}
 		// 详情页：并发 4，15s 超时
 		List<StatRow>[] slots = new List<StatRow>[items.Count];
@@ -1423,6 +1439,14 @@ public static class SourceScraper
 			{
 				value = NormalizeGeneric(rawValue, out reason);
 				if (value.Length == 0 && reason.Length == 0) continue;
+			}
+
+			// 九肖：取值必须是 9 个不同生肖（页面可能带空格，如「兔猪虎蛇牛鼠马羊 猴」）
+			if (value.Length > 0 && ((rule.Kind ?? "").Contains("九肖") || (rule.Kind ?? "").Contains("9肖")))
+			{
+				string zs = new string((value ?? "").Where(c => ZodiacChars.IndexOf(c) >= 0).Distinct().ToArray());
+				if (zs.Length == 9) value = zs;
+				else { reason = "九肖需要 9 个不同生肖（读到：" + Shorten(value) + "）"; value = ""; }
 			}
 
 			if (value.Length > 0)

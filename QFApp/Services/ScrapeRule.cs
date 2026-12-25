@@ -397,6 +397,27 @@ public sealed class ScrapeRule
 				TheoryPct = 75.0,
 				TheoryLabel = "12选9"
 			},
+			// 用户要求：5705755 的两个九肖列表合成一个来源（高手九肖 id/77 + 澳门独家九肖 id/81），每页 15 人、各 3 页
+			// 详情页一行一个历史期：359期 把握未来九肖 :【猪牛鼠蛇马兔鸡龙羊】 开 ?? 准
+			new ScrapeRule
+			{
+				Id = "5705755-9x",
+				Name = "九肖（5705755 高手+独家）",
+				Kind = "九肖",
+				Url = "https://aa.5705755.com/Article/ar_list/id/77/p/{page}.html",
+				Url2 = "https://aa.5705755.com/Article/ar_list/id/81/p/{page}.html",
+				ListMaxPages = 3,
+				ListPattern = @"<a[^>]*href=""(?<url>/Article/ar_content/id/\d+/tid/\d+\.html)""[^>]*>(?<title>[^<]*)</a>",
+				ItemPattern = @"(?<period>\d{3})期[^\n]*?九肖[^\n]*?[：:]\s*【\s*(?<value>[鼠牛虎兔龙蛇马羊猴鸡狗猪\s]{9,}?)\s*】",
+				StopKeyword = "唯唯诺诺",
+				ValueLength = 9,
+				Universe = "鼠牛虎兔龙蛇马羊猴鸡狗猪",
+				StatsTitle = "九肖出场概率",
+				TheoryPct = 75.0,
+				TheoryLabel = "12选9",
+				Encoding = "自动",
+				RetryCount = 2
+			},
 			new ScrapeRule
 			{
 				Id = "5705755-4x",
