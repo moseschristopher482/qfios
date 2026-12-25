@@ -36,7 +36,7 @@ public sealed class ScrapeAgent
 		public ScrapeRule Rule;
 	}
 
-	private const int MaxRounds = 10;
+	private const int MaxRounds = 12;
 	private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(40) };
 
 	private readonly List<JsonObject> _messages = new List<JsonObject>();
@@ -316,7 +316,7 @@ public sealed class ScrapeAgent
 			string thd = ArgStr(a, "headers", _presetHeaders);
 			if (tck.Length > 0) r.Cookies = tck;
 			if (thd.Length > 0) r.Headers = thd;
-			var t = await TestCandidateAsync(r, _url, _want, ct);
+			var t = await TestCandidateAsync(r, _url, _want, ct, _presetHtml);
 			oc.Text = t.report;
 			_lastFailure = t.pass ? "" : t.report;
 			return oc;
@@ -351,7 +351,7 @@ public sealed class ScrapeAgent
 			if (ck.Length > 0) r.Cookies = ck;
 			if (mk.Length > 0) r.Marker = mk;
 			r.Enabled = true;
-			var t = await TestCandidateAsync(r, url, _want, ct);
+			var t = await TestCandidateAsync(r, url, _want, ct, _presetHtml);
 			if (!t.pass)
 			{
 				_lastFailure = t.report;
@@ -373,12 +373,13 @@ public sealed class ScrapeAgent
 	}
 
 	/// <summary>给 test_rule / save_rule 用：真跑测试并生成给 AI 看的报告。</summary>
-	public static async Task<(bool pass, string report, string shortReport)> TestCandidateAsync(ScrapeRule rule, string url, string want, CancellationToken ct)
+	public static async Task<(bool pass, string report, string shortReport)> TestCandidateAsync(ScrapeRule rule, string url, string want, CancellationToken ct, string previewHtml = null)
 	{
 		try
 		{
 			string verr = ScrapeRuleStore.Validate(rule);
 			if (verr.Length > 0) return (false, "❌ 规则校验失败：" + verr, "");
+			if (!string.IsNullOrEmpty(previewHtml) && previewHtml.Length > 100) rule.PreviewHtml = previewHtml;
 			Progress<string> prog = new Progress<string>(delegate (string s) { });
 			SourceResult sr = await SourceScraper.TestAsync(rule, prog, ct);
 			List<StatRow> rows = sr.Rows ?? new List<StatRow>();

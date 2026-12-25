@@ -1239,7 +1239,9 @@ public class ScrapeSourcePage : ContentPage
 			Progress<string> progress = new(delegate (string s) { try { SetAiStatus(s ?? "", false); } catch { } });
 			string kindHint = (_kind.Text ?? "").Trim();
 			string replaceKey = (_editingId ?? "").Trim();
-			ScrapeAgent.AgentResult ar = await _scrapeAgent.RunAsync(url, want, kindHint, replaceKey, feedback, progress, _cts.Token);
+			string pastedHtml = (_aiHtml.Text ?? "").Trim();
+			if (pastedHtml.Length < 200) pastedHtml = "";
+			ScrapeAgent.AgentResult ar = await _scrapeAgent.RunAsync(url, want, kindHint, replaceKey, feedback, progress, _cts.Token, pastedHtml, "", "");
 			if (ar != null && ar.Ok && ar.Saved)
 			{
 				_aiResult.TextColor = Ok;

@@ -77,6 +77,9 @@ public sealed class ScrapeRule
 	public string Cookies { get; set; } = "";
 	/// <summary>网页编码："自动"（默认，GBK/UTF-8 智能判）/ "utf-8" / "gbk" / "gb18030"。</summary>
 	public string Encoding { get; set; } = "";
+	/// <summary>测试用：浏览器/粘贴拿到的当前页 HTML（只用于 TestAsync，不写进抓取源配置）。</summary>
+	[JsonIgnore]
+	public string PreviewHtml { get; set; } = "";
 	/// <summary>true = 先用内置浏览器（WebView）打开并取渲染后的 HTML，失败再退回普通请求。</summary>
 	public bool UseWebView { get; set; }
 	/// <summary>失败后的额外重试次数（0~3，默认 1 次）。</summary>

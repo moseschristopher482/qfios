@@ -510,7 +510,8 @@ public static class SourceScraper
 			else
 			{
 				progress?.Report("  " + sr.Name + "：抓内容页…");
-				string html = await GetAsync(rule.Url, ct, "内容页", rule);
+				// 浏览器「抓取当前页」/粘贴源码：直接解析当前页 HTML（不重新请求，避免 JS 渲染/反爬/登录导致抓到空页）
+				string html = !string.IsNullOrEmpty(rule.PreviewHtml) ? rule.PreviewHtml : await GetAsync(rule.Url, ct, "内容页", rule);
 				ParsePage(rule, sr, html, rule.Url, sr.Name, null);
 				sr.EntryCount = 1;
 			}

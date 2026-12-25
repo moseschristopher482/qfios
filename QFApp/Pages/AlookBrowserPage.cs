@@ -227,7 +227,16 @@ public sealed class AlookBrowserPage : ContentPage
 
 			// 2) 取当前页 HTML + Cookie（用浏览器已渲染、已登录的页面，AI 不用再猜）
 			string html = "";
-			try { html = await _web.EvaluateJavaScriptAsync("document.documentElement.outerHTML") ?? ""; } catch { }
+			try
+			{
+				// 等页面把 JS 内容/异步号码渲染出来再取，取两次用更长的（有些站点晚一点才出内容）
+				await Task.Delay(700);
+				html = await _web.EvaluateJavaScriptAsync("document.documentElement.outerHTML") ?? "";
+				await Task.Delay(500);
+				string h2 = await _web.EvaluateJavaScriptAsync("document.documentElement.outerHTML") ?? "";
+				if (h2 != null && h2 != "null" && h2.Length > html.Length) html = h2;
+			}
+			catch { }
 			if (html == "null") html = "";
 			string cookies = "";
 			try { cookies = await _web.EvaluateJavaScriptAsync("document.cookie") ?? ""; } catch { }
@@ -259,7 +268,10 @@ public sealed class AlookBrowserPage : ContentPage
 			{
 				string err = ar != null && !string.IsNullOrEmpty(ar.Error) ? ar.Error : "AI 没配成功";
 				ShowStatus("❌ " + err, true);
-				await DisplayAlert("还没成功", err + "\n\n可以刷新页面后重试，或到「抓取源」里点「🤖 让 AI 帮我配」重点跟它说哪里不对（如：要抓36码具体号码，不是期号）。", "好");
+				string tip = "可以刷新页面后重试，或到「抓取源」里点「🤖 让 AI 帮我配」重点跟它说哪里不对（如：要抓36码具体号码，不是期号）。";
+				if (html.Length < 1500) tip += "\n当前页面 HTML 很短（" + html.Length + " 字符），内容可能是 JS 延迟加载/在 iframe 里：等页面完全显示后再点，或把网页源码粘到抓取源 AI 的「粘贴网页源码」。";
+				else if (html.IndexOf("<iframe", StringComparison.OrdinalIgnoreCase) >= 0) tip += "\n当前页面含 iframe，号码可能在 iframe 里：可以点「用 Alook 打开」后复制 iframe 的网址，回到浏览器打开那个地址再抓。";
+				await DisplayAlert("还没成功", err + "\n\n" + tip, "好");
 			}
 		}
 		catch (Exception ex)
