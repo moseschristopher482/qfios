@@ -533,6 +533,11 @@ public sealed class ScrapeAgent
 			hit = infos.FirstOrDefault(x => x.Rule != null && ((x.Rule.Name ?? x.Rule.SourceName) ?? "").IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0);
 			if (hit != null) return hit;
 			hit = infos.FirstOrDefault(x => x.Rule != null && string.Equals((x.Rule.Url ?? "").Trim(), k, StringComparison.OrdinalIgnoreCase));
+			if (hit != null) return hit;
+			// 网址归一化匹配：&t=1 / &t=2、http/https、末尾斜杠、query 顺序不同都算同一个页面
+			string nk = ScrapeRuleStore.NormUrl(k);
+			if (nk.Length > 0)
+				hit = infos.FirstOrDefault(x => x.Rule != null && ScrapeRuleStore.NormUrl(x.Rule.Url) == nk);
 			return hit;
 		}
 		catch { return null; }

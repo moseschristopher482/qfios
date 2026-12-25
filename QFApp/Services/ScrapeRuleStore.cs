@@ -139,16 +139,39 @@ public static class ScrapeRuleStore
 		RaiseChanged();
 	}
 
-	/// <summary>网址去重用的规范形式：去空白、去掉结尾 /、忽略大小写。</summary>
-	private static string NormUrl(string url)
+	/// <summary>网址去重用的规范形式：忽略 http/https、忽略 t/_t/ts/spm 等跟踪参数、忽略 query 顺序、锚点、末尾斜杠、大小写。同一页面只保留一条。</summary>
+	public static string NormUrl(string url)
 	{
 		try
 		{
 			string u = (url ?? "").Trim();
-			while (u.EndsWith("/", StringComparison.Ordinal)) u = u.Substring(0, u.Length - 1);
-			return u.ToLowerInvariant();
+			if (u.Length == 0) return "";
+			if (!u.Contains("://", StringComparison.Ordinal)) u = "http://" + u;
+			Uri uri;
+			if (!Uri.TryCreate(u, UriKind.Absolute, out uri)) return u.TrimEnd('/').ToLowerInvariant();
+			string host = (uri.Host ?? "").ToLowerInvariant();
+			string path = (uri.AbsolutePath ?? "").TrimEnd('/');
+			string query = uri.Query ?? "";
+			if (query.StartsWith("?", StringComparison.Ordinal)) query = query.Substring(1);
+			List<string> parts = new List<string>();
+			foreach (string kv in query.Split('&'))
+			{
+				if (kv.Length == 0) continue;
+				string k = kv;
+				int eq = kv.IndexOf('=');
+				if (eq >= 0) k = kv.Substring(0, eq);
+				string kl = k.ToLowerInvariant();
+				// 常见跟踪/模板参数：同一页面会变，不参与去重
+				if (kl == "t" || kl == "_t" || kl == "ts" || kl == "timestamp" || kl == "spm" || kl == "from" || kl == "ref" || kl == "_" || kl == "rand" || kl == "rnd" || kl == "r" || kl == "share") continue;
+				parts.Add(kv);
+			}
+			parts.Sort(StringComparer.Ordinal);
+			string q = parts.Count > 0 ? ("?" + string.Join("&", parts)) : "";
+			bool defPort = (uri.Scheme == "http" && uri.Port == 80) || (uri.Scheme == "https" && uri.Port == 443);
+			string port = defPort ? "" : (":" + uri.Port);
+			return (host + port + path + q).ToLowerInvariant();
 		}
-		catch { return (url ?? "").Trim().ToLowerInvariant(); }
+		catch { return (url ?? "").Trim().TrimEnd('/').ToLowerInvariant(); }
 	}
 
 	/// <summary>按网址找已有来源（可排除自身 Id）；找不到返回 null。</summary>
@@ -585,6 +608,33 @@ public static class ScrapeRuleStore
 			List<string> hiddenSrc = ReadHiddenSources();
 			if (hiddenSrc.Count > 0)
 				list.RemoveAll(x => x != null && x.Rule != null && hiddenSrc.Contains(x.Rule.Id));
+		}
+		catch { }
+		// 同一网址（归一化后）只保留一条：历史遗留的重复源在这里合并掉，优先保留启用的
+		try
+		{
+			Dictionary<string, int> seen = new Dictionary<string, int>(StringComparer.Ordinal);
+			List<ScrapeRuleInfo> keep = new List<ScrapeRuleInfo>();
+			foreach (ScrapeRuleInfo info in list)
+			{
+				ScrapeRule rr = info != null ? info.Rule : null;
+				string key = rr != null ? NormUrl(rr.Url) : "";
+				if (key.Length == 0) { keep.Add(info); continue; }
+				int at;
+				if (!seen.TryGetValue(key, out at))
+				{
+					seen[key] = keep.Count;
+					keep.Add(info);
+				}
+				else
+				{
+					ScrapeRuleInfo old = keep[at];
+					bool oldOff = old == null || old.IsDisabled;
+					bool newOn = info != null && !info.IsDisabled;
+					if (oldOff && newOn) { keep[at] = info; }
+				}
+			}
+			list = keep;
 		}
 		catch { }
 		return list;
