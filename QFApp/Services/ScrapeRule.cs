@@ -233,6 +233,21 @@ public sealed class ScrapeRule
 				StatsTitle = "刘半仙爆稳36码：每期 36 个号码（3 行×12 个）",
 				Encoding = "自动"
 			},
+			// 用户给的 28899 至死不渝【36码中特】：每期 36 个号码分 3 行（每行 12 个，点号分隔，个别数字被空格/高亮拆开，如 29.28. 17 .26）
+			// 换行处没有期号，靠 ParsePage 的 lastPeriod 续上；抓完合并同源同期 3 行为一条 36 个号码
+			new ScrapeRule
+			{
+				Id = "28899-36ma",
+				Name = "36码中特（28899 至死不渝）",
+				Kind = "36码",
+				Url = "https://b.28899.vip/gsb.aspx?id=00402",
+				ItemPattern = @"(?<value>\d{2}(?:[\s.．·,，]*\d{2}){11})",
+				Marker = "36码",
+				SourceName = "36码中特（28899 至死不渝）",
+				StatsTitle = "至死不渝 36码中特：每期 36 个号码（3 行×12 个）",
+				Encoding = "自动",
+				RetryCount = 2
+			},
 			// 用户给的跑狗王子（aa5705755）链式详情页：标题行无值，取带【】的那行；顺着「下一篇」走
 			// 列表分页（p/{page}.html）：每页一串人名 → 详情页取目标期；六六风起即停
 			new ScrapeRule
