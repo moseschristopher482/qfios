@@ -27,6 +27,8 @@ public sealed class AlookBrowserPage : ContentPage
 	private readonly Entry _url = new Entry { Placeholder = "输入网址（https://…）", FontSize = 12, ClearButtonVisibility = ClearButtonVisibility.WhileEditing };
 	private readonly WebView _web = new WebView { HorizontalOptions = LayoutOptions.Fill, VerticalOptions = LayoutOptions.Fill };
 	private readonly Label _status = new Label { Text = "打开页面 → 点「📥 抓取当前页」→ 选类型，AI 自动配规则并保存。", FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap };
+	private readonly ProgressBar _loadBar = new ProgressBar { Progress = 0, ProgressColor = Color.FromArgb("#2F6BFF"), HeightRequest = 3, IsVisible = false, Margin = new Thickness(0) };
+	private CancellationTokenSource _barCts;
 	private readonly Button _grabBtn;
 	private string _currentUrl = "";
 	private bool _started;
@@ -37,12 +39,19 @@ public sealed class AlookBrowserPage : ContentPage
 	{
 		Title = "浏览器";
 		BackgroundColor = Bg;
+		try
+		{
+			// 用 iPhone Safari 的 UA（和 Alook/Safari 一致），避免站点按 App WebView 返回更重/更慢的页面
+			_web.UserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+		}
+		catch { }
 
 		// 紧凑布局：不单独占一行标题；网址行 + 工具行 + 状态行 + 网页
 		Grid root = new Grid { RowSpacing = 3, Padding = new Thickness(8, 4, 8, 4) };
 		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 网址
 		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 工具
 		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 状态
+		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 加载进度条
 		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });   // 网页
 
 		Grid urlRow = new Grid { ColumnSpacing = 4 };
@@ -90,6 +99,7 @@ public sealed class AlookBrowserPage : ContentPage
 		_status.FontSize = 10;
 		_status.Margin = new Thickness(0);
 		root.Add(_status, 0, 2);
+		root.Add(_loadBar, 0, 3);
 		Border webBox = new Border
 		{
 			BackgroundColor = Colors.White,
@@ -99,16 +109,26 @@ public sealed class AlookBrowserPage : ContentPage
 			Padding = 0,
 			Content = _web
 		};
-		root.Add(webBox, 0, 3);
+		root.Add(webBox, 0, 4);
 		_root = root;
 		Content = root;
 
 		_web.Navigating += delegate (object s, WebNavigatingEventArgs e)
 		{
-			try { if (!string.IsNullOrEmpty(e.Url) && e.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) { _url.Text = e.Url; } } catch { }
+			try
+			{
+				if (!string.IsNullOrEmpty(e.Url) && e.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+				{
+					_url.Text = e.Url;
+					StartLoading();
+					ShowStatus("正在加载：" + Shorten(e.Url, 70), false);
+				}
+			}
+			catch { }
 		};
 		_web.Navigated += delegate (object s, WebNavigatedEventArgs e)
 		{
+			try { FinishLoading(); } catch { }
 			try
 			{
 				if (!string.IsNullOrEmpty(e.Url) && e.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
@@ -121,6 +141,12 @@ public sealed class AlookBrowserPage : ContentPage
 			}
 			catch { }
 		};
+	}
+
+	protected override void OnDisappearing()
+	{
+		try { _barCts?.Cancel(); _loadBar.IsVisible = false; } catch { }
+		base.OnDisappearing();
 	}
 
 	protected override void OnAppearing()
@@ -139,6 +165,48 @@ public sealed class AlookBrowserPage : ContentPage
 	private static Button SmallBtn(string text)
 	{
 		return new Button { Text = text, FontSize = 12, HeightRequest = 30, WidthRequest = 32, CornerRadius = 7, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor };
+	}
+
+	private void StartLoading()
+	{
+		try
+		{
+			_barCts?.Cancel();
+			_barCts = new CancellationTokenSource();
+			_loadBar.IsVisible = true;
+			_loadBar.Progress = 0.08;
+			CancellationToken tok = _barCts.Token;
+			_ = AnimateBarAsync(tok);
+		}
+		catch { }
+	}
+
+	private async Task AnimateBarAsync(CancellationToken tok)
+	{
+		try
+		{
+			while (!tok.IsCancellationRequested && _loadBar.Progress < 0.9)
+			{
+				await Task.Delay(220);
+				if (tok.IsCancellationRequested) break;
+				// 越接近 0.9 走得越慢；等真正 Navigated 再冲到 100%
+				_loadBar.Progress = Math.Min(0.9, _loadBar.Progress + (0.9 - _loadBar.Progress) * 0.16 + 0.012);
+			}
+		}
+		catch { }
+	}
+
+	private async void FinishLoading()
+	{
+		try
+		{
+			_barCts?.Cancel();
+			_loadBar.Progress = 1;
+			await Task.Delay(240);
+			_loadBar.IsVisible = false;
+			_loadBar.Progress = 0;
+		}
+		catch { }
 	}
 
 	private void ShowStatus(string text, bool failed)
@@ -162,7 +230,8 @@ public sealed class AlookBrowserPage : ContentPage
 			_currentUrl = u;
 			_url.Text = u;
 			Preferences.Set("browser_last_url", u);
-			ShowStatus("正在打开…", false);
+			ShowStatus("正在加载：" + Shorten(u, 70), false);
+			StartLoading();
 			_web.Source = new UrlWebViewSource { Url = u };
 		}
 		catch (Exception ex) { ShowStatus("打开失败：" + ex.Message, true); }
