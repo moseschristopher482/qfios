@@ -387,13 +387,67 @@ public sealed class ScrapeAgent
 				oc.Text = "未保存（测试没通过）：\n" + t.report;
 				return oc;
 			}
+			// 浏览器当前页/粘贴HTML 只是测试预览；保存后是在线抓取，必须用「真正的抓取方式」再验证一遍：
+			// 1) 直接联网抓不到 → 自动启用内置浏览器(UseWebView)再试；2) 抓到的内容与当前页不一致 → 不保存（否则保存后抓不到/抓错）。
+			if (!string.IsNullOrEmpty(r.PreviewHtml))
+			{
+				List<StatRow> prevRows = null;
+				try
+				{
+					Progress<string> quiet = new Progress<string>(delegate (string s) { });
+					var pr = await SourceScraper.TestAsync(r, quiet, ct);
+					prevRows = pr.Rows ?? new List<StatRow>();
+				}
+				catch { }
+				r.PreviewHtml = "";
+				var live = await TestCandidateAsync(r, url, _want, ct);
+				if (!live.pass)
+				{
+					r.UseWebView = true;
+					var live2 = await TestCandidateAsync(r, url, _want, ct);
+					if (live2.pass) live = live2;
+				}
+				if (!live.pass)
+				{
+					_lastFailure = live.report;
+					oc.Text = "未保存：当前页能解析，但真正在线抓取抓不到（保存后在抓取页也会抓不了）。\n" + live.report + "\n请检查网址/Cookie、页面是否要登录，或点「内置浏览器读取」后再试。";
+					return oc;
+				}
+				try
+				{
+					Progress<string> quiet2 = new Progress<string>(delegate (string s) { });
+					var lr = await SourceScraper.TestAsync(r, quiet2, ct);
+					List<StatRow> liveRows = lr.Rows ?? new List<StatRow>();
+					if (prevRows != null && prevRows.Count > 0 && liveRows.Count > 0)
+					{
+						Dictionary<int, string> pm = new Dictionary<int, string>();
+						foreach (StatRow x in prevRows) { if (x != null && !pm.ContainsKey(x.Period)) pm[x.Period] = (x.Value ?? "").Trim(); }
+						int common = 0, same = 0;
+						foreach (StatRow x in liveRows)
+						{
+							if (x == null || !pm.ContainsKey(x.Period)) continue;
+							common++;
+							if (string.Equals(pm[x.Period], (x.Value ?? "").Trim(), StringComparison.Ordinal)) same++;
+						}
+						if (common == 0 || same == 0)
+						{
+							StatRow a0 = prevRows.FirstOrDefault();
+							StatRow b0 = liveRows.FirstOrDefault();
+							_lastFailure = "浏览器当前页与在线抓取内容不一致";
+							oc.Text = "未保存：当前浏览器页和真正在线抓到的内容不一致（可能网址不对/页面轮换/需登录或 Cookie）。\n当前页示例：" + (a0 != null ? a0.Period + "期=" + Shorten(a0.Value, 40) : "无") + "；在线抓到示例：" + (b0 != null ? b0.Period + "期=" + Shorten(b0.Value, 40) : "无") + "\n保存后在抓取页会抓错或抓不到，所以先不保存；请确认网址/Cookie，或点「内置浏览器读取」后再试。";
+							return oc;
+						}
+					}
+				}
+				catch { }
+			}
 			string serr;
 			bool ok = target != null ? ScrapeRuleStore.Update(r, out serr) : ScrapeRuleStore.Add(r, out serr);
 			if (!ok) { oc.Text = "保存失败：" + serr; return oc; }
 			try { ScrapeRuleStore.UnhideKind(r.Kind); } catch { }
 			oc.Saved = true;
 			oc.Rule = r;
-			oc.Summary = "已" + (target != null ? "替换" : "新增") + "抓取源「" + r.Name + "」（Id " + r.Id + "），类型「" + r.Kind + "」；" + t.shortReport;
+			oc.Summary = "已" + (target != null ? "替换" : "新增") + "抓取源「" + r.Name + "」（Id " + r.Id + "），类型「" + r.Kind + "」；" + t.shortReport + (r.UseWebView ? "（在线抓取将用内置浏览器读取）" : "");
 			oc.Text = oc.Summary;
 			return oc;
 		}
