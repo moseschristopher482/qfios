@@ -330,7 +330,7 @@ public sealed class AlookBrowserPage : ContentPage
 			string replaceKey = "";
 			try
 			{
-				var exist = ScrapeAgent.FindSourceInfo(url);
+				var exist = ScrapeAgent.FindSourceInfo(url, kind);
 				if (exist != null && exist.Rule != null) replaceKey = exist.Rule.Id;
 			}
 			catch { }

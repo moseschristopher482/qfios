@@ -174,19 +174,40 @@ public static class ScrapeRuleStore
 		catch { return (url ?? "").Trim().TrimEnd('/').ToLowerInvariant(); }
 	}
 
-	/// <summary>按网址找已有来源（可排除自身 Id）；找不到返回 null。</summary>
-	public static ScrapeRuleInfo FindByUrl(string url, string exceptId)
+	private static string NormTitle(string name)
+	{
+		try
+		{
+			string t = (name ?? "").Trim().ToLowerInvariant();
+			foreach (char c in new[] { ' ', '\t', '（', '）', '(', ')', '【', '】', '[', ']', '-', '_', '·', '：', ':' })
+				t = t.Replace(c.ToString(), "");
+			return t;
+		}
+		catch { return (name ?? "").Trim().ToLowerInvariant(); }
+	}
+
+	/// <summary>
+	/// 按网址找重复来源：同网址 + 同类型（或同标题）才算重复；不同类型共用同一网址（如 am1x 的 一肖中特/二肖中特/平特一肖、杀料专区的杀一尾/杀二尾/杀半波/杀一肖）不算重复。
+	/// rule 为空时退化为只按网址匹配（兼容旧调用）。
+	/// </summary>
+	public static ScrapeRuleInfo FindByUrl(string url, string exceptId, ScrapeRule rule = null)
 	{
 		try
 		{
 			string key = NormUrl(url);
 			if (key.Length == 0) return null;
+			string kind = rule != null ? (rule.Kind ?? "").Trim().ToLowerInvariant() : null;
+			string title = rule != null ? NormTitle((rule.Name ?? "") + " " + (rule.SourceName ?? "")) : null;
 			foreach (ScrapeRuleInfo info in Infos())
 			{
 				ScrapeRule r = info != null ? info.Rule : null;
 				if (r == null || !r.Enabled) continue;
 				if (!string.IsNullOrEmpty(exceptId) && r.Id == exceptId) continue;
-				if (NormUrl(r.Url) == key) return info;
+				if (NormUrl(r.Url) != key) continue;
+				if (rule == null) return info;
+				string rk = (r.Kind ?? "").Trim().ToLowerInvariant();
+				string rt = NormTitle((r.Name ?? "") + " " + (r.SourceName ?? ""));
+				if ((kind.Length > 0 && rk == kind) || (title.Length > 0 && rt == title)) return info;
 			}
 		}
 		catch { }
@@ -198,10 +219,10 @@ public static class ScrapeRuleStore
 	{
 		error = Validate(rule);
 		if (error.Length > 0) return false;
-		ScrapeRuleInfo dup = FindByUrl(rule.Url, null);
+		ScrapeRuleInfo dup = FindByUrl(rule.Url, null, rule);
 		if (dup != null && dup.Rule != null)
 		{
-			error = "这个网址已经添加过了（类型：" + dup.Rule.Kind + "，来源：" + (string.IsNullOrEmpty(dup.Rule.Name) ? dup.Rule.SourceName : dup.Rule.Name) + "）。";
+			error = "这个网址 + 同类型/同标题的来源已经存在了（类型：" + dup.Rule.Kind + "，来源：" + (string.IsNullOrEmpty(dup.Rule.Name) ? dup.Rule.SourceName : dup.Rule.Name) + "）。同一网址的不同类型可以并存。";
 			LastError = error;
 			return false;
 		}
@@ -236,7 +257,7 @@ public static class ScrapeRuleStore
 		error = Validate(rule);
 		if (error.Length == 0)
 		{
-			ScrapeRuleInfo dup = FindByUrl(rule.Url, rule.Id);
+			ScrapeRuleInfo dup = FindByUrl(rule.Url, rule.Id, rule);
 			if (dup != null && dup.Rule != null)
 			{
 				error = "这个网址已经被别的来源用了（类型：" + dup.Rule.Kind + "，来源：" + (string.IsNullOrEmpty(dup.Rule.Name) ? dup.Rule.SourceName : dup.Rule.Name) + "）。";
@@ -618,7 +639,10 @@ public static class ScrapeRuleStore
 			foreach (ScrapeRuleInfo info in list)
 			{
 				ScrapeRule rr = info != null ? info.Rule : null;
-				string key = rr != null ? NormUrl(rr.Url) : "";
+				string ukey = rr != null ? NormUrl(rr.Url) : "";
+				string kkey = rr != null ? (rr.Kind ?? "").Trim().ToLowerInvariant() : "";
+				// 同网址 + 同类型 才合并；同网址不同类型（一肖中特/二肖中特/平特一肖等共用列表页）必须都保留
+				string key = ukey.Length == 0 ? "" : (ukey + "|" + kkey);
 				if (key.Length == 0) { keep.Add(info); continue; }
 				int at;
 				if (!seen.TryGetValue(key, out at))

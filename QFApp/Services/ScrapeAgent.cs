@@ -852,12 +852,13 @@ public sealed class ScrapeAgent
 		catch (Exception ex) { return "读取抓取源失败：" + ex.Message; }
 	}
 
-	public static ScrapeRuleStore.ScrapeRuleInfo FindSourceInfo(string key)
+	public static ScrapeRuleStore.ScrapeRuleInfo FindSourceInfo(string key, string kind = null)
 	{
 		try
 		{
 			string k = (key ?? "").Trim();
 			if (k.Length == 0) return null;
+			string wantKind = (kind ?? "").Trim();
 			List<ScrapeRuleStore.ScrapeRuleInfo> infos = ScrapeRuleStore.Infos();
 			var hit = infos.FirstOrDefault(x => x.Rule != null && string.Equals(x.Rule.Id ?? "", k, StringComparison.OrdinalIgnoreCase));
 			if (hit != null) return hit;
@@ -865,12 +866,14 @@ public sealed class ScrapeAgent
 			if (hit != null) return hit;
 			hit = infos.FirstOrDefault(x => x.Rule != null && ((x.Rule.Name ?? x.Rule.SourceName) ?? "").IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0);
 			if (hit != null) return hit;
-			hit = infos.FirstOrDefault(x => x.Rule != null && string.Equals((x.Rule.Url ?? "").Trim(), k, StringComparison.OrdinalIgnoreCase));
+			hit = infos.FirstOrDefault(x => x.Rule != null && string.Equals((x.Rule.Url ?? "").Trim(), k, StringComparison.OrdinalIgnoreCase)
+				&& (wantKind.Length == 0 || string.Equals((x.Rule.Kind ?? "").Trim(), wantKind, StringComparison.OrdinalIgnoreCase)));
 			if (hit != null) return hit;
 			// 网址归一化匹配：&t=1 / &t=2、http/https、末尾斜杠、query 顺序不同都算同一个页面
 			string nk = ScrapeRuleStore.NormUrl(k);
 			if (nk.Length > 0)
-				hit = infos.FirstOrDefault(x => x.Rule != null && ScrapeRuleStore.NormUrl(x.Rule.Url) == nk);
+				hit = infos.FirstOrDefault(x => x.Rule != null && ScrapeRuleStore.NormUrl(x.Rule.Url) == nk
+					&& (wantKind.Length == 0 || string.Equals((x.Rule.Kind ?? "").Trim(), wantKind, StringComparison.OrdinalIgnoreCase)));
 			return hit;
 		}
 		catch { return null; }
