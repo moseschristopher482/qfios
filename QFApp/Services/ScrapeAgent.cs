@@ -236,6 +236,7 @@ public sealed class ScrapeAgent
 		sb.AppendLine("7. 不要轻易放弃：test_rule 失败就看返回原因（没匹配到 / 值是期号 / 号码数量不对 / 只抓到部分行），改正则或 contentPattern 再测。至少验证抓到的值里有具体号码、数量符合用户要求（如 36 个）后再 save_rule。");
 		sb.AppendLine("8. 保存成功后立刻结束，回复简短结果：类型、来源名、抓到几期/几条、示例值。");
 		sb.AppendLine("9. **类型选错必须提示**：如果 test_rule 返回「类型可能选错了」（例如用户选 36码，但页面其实是杀一肖/合数/七尾），**不要改规则硬凑、不要保存**，立刻结束并告诉用户：页面实际是什么类型、建议重新选择哪个类型。");
+		sb.AppendLine("10. **页面里的「禁」就是「杀」**：稳禁一合 = 杀一合、禁一肖 = 杀一肖、禁一尾 = 杀一尾、禁半波 = 杀半波；类型名照常用「杀一合/杀一肖」，写正则时用 (?:杀|禁) 兼顾两种写法（例如 禁[：:]\\s*【(?<value>\\d{2}合)】）。");
 		return sb.ToString();
 	}
 
@@ -471,6 +472,8 @@ public sealed class ScrapeAgent
 			txt = Regex.Replace(txt, @"<[^>]+>", " ");
 			txt = Regex.Replace(txt, @"\s+", " ");
 			if (txt.Length > 2600) txt = txt.Substring(0, 2600);
+			// 「禁」=「杀」：稳禁一合 / 禁肖 / 禁一尾 等都按杀类识别
+			txt = txt.Replace("禁", "杀");
 			(string name, string[] keys)[] pats =
 			{
 				("36码", new[] { "36码", "爆稳36码", "三十六码" }),
@@ -506,6 +509,41 @@ public sealed class ScrapeAgent
 		catch { return ""; }
 	}
 
+	private static string StripHtmlText(string html)
+	{
+		try
+		{
+			string txt = Regex.Replace(html ?? "", @"<script[\s\S]*?</script>", " ", RegexOptions.IgnoreCase);
+			txt = Regex.Replace(txt, @"<style[\s\S]*?</style>", " ", RegexOptions.IgnoreCase);
+			txt = Regex.Replace(txt, @"<[^>]+>", " ");
+			return Regex.Replace(txt, @"\s+", " ");
+		}
+		catch { return ""; }
+	}
+
+	/// <summary>所选类型（含 禁/杀 同义写法）是否真的出现在页面里；出现就说明用户没选错，别被导航/侧栏别的类型误判。</summary>
+	private static bool ChosenKindAppearsInPage(string kind, string html)
+	{
+		try
+		{
+			string c = (kind ?? "").Trim().Replace("禁", "杀");
+			if (c.Length == 0 || string.IsNullOrEmpty(html)) return false;
+			string txt = StripHtmlText(html).Replace("禁", "杀");
+			if (c.Contains("36码") || c.Contains("三十六码")) return txt.Contains("36码") || txt.Contains("三十六码");
+			if (c.Contains("合")) return txt.Contains("杀一合") || txt.Contains("杀合") || txt.Contains("合数") || txt.Contains("一合");
+			if (c.Contains("一肖中特")) return txt.Contains("一肖中特") || txt.Contains("①肖中特");
+			if (c.Contains("二肖中特")) return txt.Contains("二肖中特") || txt.Contains("②肖中特");
+			if (c.Contains("平特")) return txt.Contains("平特一肖") || txt.Contains("平特肖");
+			if (c.Contains("杀") && c.Contains("肖")) return txt.Contains("杀一肖") || txt.Contains("杀肖") || txt.Contains("无错杀肖");
+			if (c.Contains("杀") && c.Contains("尾")) return txt.Contains("杀一尾") || txt.Contains("杀二尾") || txt.Contains("杀尾");
+			if (c.Contains("杀") && c.Contains("半波")) return txt.Contains("杀半波");
+			if (c == "一肖" || c == "①肖") return Regex.IsMatch(txt, @"(?<!杀)(?<!特)一肖(?!中特)");
+			if (c.Contains("七尾")) return txt.Contains("七尾") || txt.Contains("尾数");
+			return txt.Contains(c);
+		}
+		catch { return false; }
+	}
+
 	private static bool KindCompatible(string chosen, string expected)
 	{
 		string c = chosen ?? "", e = expected ?? "";
@@ -533,8 +571,9 @@ public sealed class ScrapeAgent
 			string k = (kind ?? "").Trim();
 			if (k.Length == 0) return "";
 			string expected = DetectPageKind(html);
-			// 1) 页面显示的类型和用户选的不一致
-			if (expected.Length > 0 && !KindCompatible(k, expected))
+			bool chosenInPage = ChosenKindAppearsInPage(k, html);
+			// 1) 页面显示的类型和用户选的不一致（但所选类型确实出现在页面上时不算错，避免导航/侧栏里别的类型误报）
+			if (!chosenInPage && expected.Length > 0 && !KindCompatible(k, expected))
 			{
 				return "❌ 类型可能选错了：你选的是「" + k + "」，但页面内容看起来是「" + expected + "」。\n请不要保存；请确认页面实际类型后重新选择（建议选「" + expected + "」）。如果确实要抓「" + k + "」，请告诉我。";
 			}
