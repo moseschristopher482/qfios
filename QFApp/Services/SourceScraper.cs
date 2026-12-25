@@ -1988,7 +1988,7 @@ public static class SourceStatsFormat
 			foreach (var g in tc.GroupBy(x => x.Value).OrderBy(g2 => g2.Key))
 			{
 				List<int> ts = g.Select(x => x.Key).OrderBy(x => x).ToList();
-				lines.Add("〖" + g.Key.ToString("00") + "次〗:" + string.Join(",", ts.Select(t => t + "尾")) + ",(" + ts.Count + "码)");
+				lines.Add("〖" + g.Key + "次〗:" + string.Join(",", ts.Select(t => t + "尾")) + ",(" + ts.Count + "码)");
 			}
 		}
 		// 所有「肖」类（一肖/九肖/八肖/六肖/三肖/四肖/五肖/平特肖/肖中特…）都按 12 生肖逐个计数：
@@ -2008,10 +2008,15 @@ public static class SourceStatsFormat
 			}
 			int kindsCount = zc.Count(x => x.Value > 0);
 			lines.Add("统计：共 " + total + " 人｜" + period + " 期命中 " + total + " 条｜不同生肖 " + kindsCount + " 个");
+			if ((r.Kind ?? "").Contains("九肖") || (r.Kind ?? "").Contains("9肖"))
+			{
+				int expect9 = total * 9;
+				lines.Add("校验 " + total + "×9=" + expect9 + " 实际 " + check + " " + (check == expect9 ? "✅" : "⚠️"));
+			}
 			foreach (var g in zc.GroupBy(x => x.Value).OrderBy(g2 => g2.Key))
 			{
 				List<string> zs = g.Select(x => x.Key).OrderBy(z => Zodiac.IndexOf(z[0])).ToList();
-				lines.Add("〖" + g.Key.ToString("00") + "次〗:" + string.Join(",", zs) + ",(共" + zs.Count + "个)");
+				lines.Add("〖" + g.Key + "次〗:" + string.Join(",", zs) + ",(" + zs.Count + "码)");
 			}
 		}
 		else
