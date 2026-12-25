@@ -647,8 +647,8 @@ public class TmToolStatisticationModeResultPage : _PageBase
 		root.Add(scroll, 0, 1);
 
 		// 底部：+备忘 / 重置 / 复制 / 分享
-		Grid bottom = new Grid { ColumnSpacing = 0, Padding = new Thickness(4, 4, 4, 8) };
-		for (int i = 0; i < 5; i++) bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		Grid bottom = new Grid { ColumnSpacing = 0, Padding = new Thickness(8, 4, 8, 8) };
+		for (int i = 0; i < 4; i++) bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		Button noteBtn = new Button { Text = "+备忘", FontSize = 14, HeightRequest = 42, BackgroundColor = Colors.Transparent, TextColor = Color.FromArgb("#2A9D8F") };
 		noteBtn.Clicked += async delegate
 		{
@@ -699,23 +699,10 @@ public class TmToolStatisticationModeResultPage : _PageBase
 			}
 			catch { }
 		};
-		Button dshBtn = new Button { Text = "DSH Go", FontSize = 13, HeightRequest = 42, BackgroundColor = Colors.Transparent, TextColor = Color.FromArgb("#2F6BFF"), Padding = new Thickness(2, 0) };
-		dshBtn.Clicked += async delegate
-		{
-			try
-			{
-				string all = getAllResult();
-				string note = "请帮我分析这份号码统计结果，并结合当前彩种、最新开奖给出下一期选号参考。";
-				string prompt = QFApp.Services.DshGoShare.BuildPrompt(note, all);
-				await QFApp.Services.DshGoShare.ShareAsync(this, prompt);
-			}
-			catch { }
-		};
 		bottom.Add(noteBtn, 0, 0);
 		bottom.Add(resetBtn, 1, 0);
 		bottom.Add(copyBtn, 2, 0);
 		bottom.Add(shareBtn, 3, 0);
-		bottom.Add(dshBtn, 4, 0);
 		root.Add(bottom, 0, 2);
 		return root;
 	}
