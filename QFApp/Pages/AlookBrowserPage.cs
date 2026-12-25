@@ -34,6 +34,8 @@ public sealed class AlookBrowserPage : ContentPage
 	private bool _started;
 	private Grid _root;
 	private TaskCompletionSource<string> _pickTcs;
+	private bool _grabbing;
+	private CancellationTokenSource _grabCts;
 
 	public AlookBrowserPage()
 	{
@@ -350,6 +352,12 @@ public sealed class AlookBrowserPage : ContentPage
 
 	private async Task GrabCurrentPageAsync()
 	{
+		// 抓取进行中再点按钮 = 手动停止（按钮此时显示「⏹ 停止」）
+		if (_grabbing)
+		{
+			try { _grabCts?.Cancel(); ShowStatus("⏹ 正在停止抓取…", false); } catch { }
+			return;
+		}
 		try
 		{
 			string url = (_currentUrl ?? "").Trim();
@@ -404,7 +412,11 @@ public sealed class AlookBrowserPage : ContentPage
 			}
 			catch { }
 
-			_grabBtn.IsEnabled = false;
+			_grabbing = true;
+			_grabCts = new CancellationTokenSource();
+			_grabBtn.Text = "⏹ 停止";
+			_grabBtn.BackgroundColor = Color.FromArgb("#C62828");
+			_grabBtn.IsEnabled = true;
 			string want = WantForKind(kind, url);
 			string autoFb = "";
 			ScrapeAgent.AgentResult ar = null;
@@ -431,15 +443,21 @@ public sealed class AlookBrowserPage : ContentPage
 				ShowStatus("AI 自动抓取中（第 " + attempt + "/3 轮）：看当前页 → 写规则 → 真测试 → 自改 → 测通自动保存…", false);
 				Progress<string> prog = new Progress<string>(delegate (string s) { try { ShowStatus(s ?? "", false); } catch { } });
 				ScrapeAgent agent = new ScrapeAgent();
-				ar = await agent.RunAsync(url, want, kind, replaceKey, autoFb, prog, CancellationToken.None, html, cookies, "");
+				if (_grabCts != null && _grabCts.IsCancellationRequested) break;
+				ar = await agent.RunAsync(url, want, kind, replaceKey, autoFb, prog, _grabCts != null ? _grabCts.Token : CancellationToken.None, html, cookies, "");
 				if (ar != null && ar.Ok && ar.Saved) break;
 				lastErr = ar != null && !string.IsNullOrEmpty(ar.Error) ? ar.Error : "AI 没配成功";
 				if (lastErr.Contains("API Key") || lastErr.Contains("401") || lastErr.Contains("402") || lastErr.Contains("额度") || lastErr.Contains("已中断")) break;
 				autoFb = "上一次自动尝试失败：" + (lastErr.Length > 700 ? lastErr.Substring(0, 700) : lastErr) + "\n请换完全不同的思路（换 ContentPattern / 换 ItemPattern / 去掉截取 / 注意 iframe、JS、换行；36码多行只匹配一行号码），继续 get_html→test_rule→改，直到通过并 save_rule。";
 			}
+			if (_grabCts != null && _grabCts.IsCancellationRequested)
+			{
+				ShowStatus("⏹ 已停止抓取（可随时再点「📥 抓取当前页」重新开始）。", false);
+				return;
+			}
 			if (ar != null && ar.Ok && ar.Saved)
 			{
-				ShowStatus("✅ " + ar.Summary, false);
+				ShowStatus("✅ " + (ar.Summary ?? ""), false);
 				string k2 = ar.Rule != null ? ar.Rule.Kind : kind;
 				await DisplayAlert("抓取成功", (ar.Summary ?? "") + "\n\n已保存为抓取源：到「在线抓取统计」切到「" + k2 + "」就能抓这一页了。", "好");
 			}
@@ -467,7 +485,16 @@ public sealed class AlookBrowserPage : ContentPage
 		}
 		finally
 		{
-			try { _grabBtn.IsEnabled = true; } catch { }
+			try
+			{
+				_grabbing = false;
+				try { _grabCts?.Dispose(); } catch { }
+				_grabCts = null;
+				_grabBtn.Text = "📥 抓取当前页";
+				_grabBtn.BackgroundColor = Color.FromArgb("#1F7A45");
+				_grabBtn.IsEnabled = true;
+			}
+			catch { }
 		}
 	}
 }
