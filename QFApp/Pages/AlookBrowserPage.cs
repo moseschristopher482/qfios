@@ -177,38 +177,38 @@ public sealed class AlookBrowserPage : ContentPage
 	/// <summary>App 内完整类型选择列表（标准类型 + 现有自定义类型），滚动显示全部，选错还能在抓取时被提示重选。</summary>
 	private async Task<string> PickKindAsync()
 	{
+		// 只列「抓取页/主页里实际存在的类型」：三肖/四肖/五肖内置模式 + 现有抓取源里的类型 + 用户自定义类型；
+		// 不再把没在用的标准类型全塞进来。
 		List<string> kinds = new List<string>();
-		foreach (string k in ScrapeRule.StandardKinds) if (!string.IsNullOrEmpty(k) && !kinds.Contains(k)) kinds.Add(k);
+		List<string> existing = new List<string>();
 		try
 		{
 			foreach (var info in ScrapeRuleStore.Infos())
 			{
 				if (info == null || info.Rule == null) continue;
 				string k = (info.Rule.Kind ?? "").Trim();
-				if (k.Length > 0 && !kinds.Contains(k)) kinds.Add(k);
+				if (k.Length > 0 && !existing.Contains(k)) existing.Add(k);
 			}
 		}
 		catch { }
-		try
-		{
-			foreach (ScrapeRule b in ScrapeRule.Builtin())
-			{
-				if (b == null) continue;
-				string k = (b.Kind ?? "").Trim();
-				if (k.Length > 0 && !kinds.Contains(k)) kinds.Add(k);
-			}
-		}
-		catch { }
+		// 抓取页固定有的三肖/四肖/五肖模式（即使暂时没有自定义源也在）
+		foreach (string k in new[] { "三肖", "四肖", "五肖" })
+			if (!existing.Contains(k)) existing.Add(k);
+		// 顺序：优先按抓取页里用户调过的类型顺序（ui.kind_order），其次按现有来源顺序
 		try
 		{
 			string saved = Preferences.Get("ui.kind_order", "") ?? "";
 			foreach (string tok in saved.Split('|'))
 			{
 				string k = (tok ?? "").Trim();
-				if (k.Length > 0 && !kinds.Contains(k)) kinds.Add(k);
+				if (k.Length > 0 && existing.Contains(k) && !kinds.Contains(k)) kinds.Add(k);
 			}
 		}
 		catch { }
+		foreach (string k in existing)
+			if (!kinds.Contains(k)) kinds.Add(k);
+		if (kinds.Count == 0)
+			foreach (string k in new[] { "三肖", "四肖", "五肖" }) kinds.Add(k);
 
 		_pickTcs = new TaskCompletionSource<string>();
 		if (_root == null) return null;
@@ -225,7 +225,7 @@ public sealed class AlookBrowserPage : ContentPage
 		};
 		VerticalStackLayout v = new VerticalStackLayout { Spacing = 6 };
 		v.Children.Add(new Label { Text = "抓取当前页 → 存到哪个类型？", FontSize = 15, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, HorizontalOptions = LayoutOptions.Center });
-		v.Children.Add(new Label { Text = "全部类型都在下面，可上下滑动；如果选错类型，抓取测试时会提示你重新选。", FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap, HorizontalOptions = LayoutOptions.Center });
+		v.Children.Add(new Label { Text = "只列出抓取页里现有的类型；选错类型时，抓取测试会提示你重新选。", FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap, HorizontalOptions = LayoutOptions.Center });
 		VerticalStackLayout list = new VerticalStackLayout { Spacing = 2 };
 		foreach (string k in kinds)
 		{
@@ -244,7 +244,7 @@ public sealed class AlookBrowserPage : ContentPage
 			b.Clicked += delegate { try { if (_pickTcs != null) _pickTcs.TrySetResult(captured); } catch { } };
 			list.Children.Add(b);
 		}
-		ScrollView sv = new ScrollView { Content = list, MaximumHeightRequest = 380 };
+		ScrollView sv = new ScrollView { Content = list, MaximumHeightRequest = 360 };
 		v.Children.Add(sv);
 		Button newBtn = new Button { Text = "＋ 新建类型…", FontSize = 13, HeightRequest = 38, CornerRadius = 8, BackgroundColor = Color.FromArgb("#E7F7EE"), TextColor = Color.FromArgb("#1F7A45") };
 		newBtn.Clicked += delegate { try { if (_pickTcs != null) _pickTcs.TrySetResult("__new__"); } catch { } };
