@@ -1393,21 +1393,40 @@ namespace QFApp.Pages
 				string shown = tailKind ? MarkTail(bodyLine, specialTail) : Mark(bodyLine, drawn);
 				if (markToks.Count > 0)
 				{
+					// 只在「次〗」后面的取值区里标 🔥，不能在「〖02次〗」次数标签或「(共N个)」里误标；
+					// 否则特码合数 02 会把 🔥 标到下一行的「02次」上（用户截图反馈）。
+					int bodyStart = 0;
+					try
+					{
+						int ce = shown.IndexOf("次〗", StringComparison.Ordinal);
+						if (ce < 0) ce = shown.IndexOf("次】", StringComparison.Ordinal);
+						if (ce < 0) ce = shown.IndexOf("次]", StringComparison.Ordinal);
+						if (ce >= 0) bodyStart = ce + 2;
+					}
+					catch { }
+					int valueEnd = shown.Length;
+					try
+					{
+						int cg = shown.IndexOf("(共", bodyStart, StringComparison.Ordinal);
+						if (cg < 0) cg = shown.IndexOf("（共", bodyStart, StringComparison.Ordinal);
+						if (cg >= 0) valueEnd = cg;
+					}
+					catch { }
 					foreach (string markTok in markToks)
 					{
 						if (markTok.Length == 0) continue;
-						int from = 0;
+						int from = bodyStart;
 						while (true)
 						{
 							int k = shown.IndexOf(markTok, from, StringComparison.Ordinal);
-							if (k < 0) break;
-							// 号码/尾/头这类以数字开头结尾的标记，不能匹配到数字中间（如 48 不能匹配 348）
+							if (k < 0 || k >= valueEnd) break;
+							// 号码/尾/头这类以数字开头结尾的标记，不能匹配到数字中间（如 48 不能匹配 348、2合 不能匹配 12合）
 							bool startsDigit = markTok[0] >= '0' && markTok[0] <= '9';
 							bool endsDigit = markTok[markTok.Length - 1] >= '0' && markTok[markTok.Length - 1] <= '9';
 							bool leftOk = !startsDigit || k == 0 || !(shown[k - 1] >= '0' && shown[k - 1] <= '9');
 							bool rightOk = !endsDigit || k + markTok.Length >= shown.Length || !(shown[k + markTok.Length] >= '0' && shown[k + markTok.Length] <= '9');
 							bool already = k >= 2 && string.CompareOrdinal(shown, k - 2, "🔥", 0, 2) == 0;
-							if (leftOk && rightOk && !already)
+							if (leftOk && rightOk && !already && k + markTok.Length <= valueEnd)
 							{
 								shown = shown.Insert(k, "🔥");
 								break;
