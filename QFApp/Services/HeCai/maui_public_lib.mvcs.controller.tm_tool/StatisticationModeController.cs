@@ -249,7 +249,7 @@ public class StatisticationModeController
 				{
 					MyGlobalData.Instance.TmpResultModelList.Insert(0, statisticationItemModel);
 				}
-				MarkDrawnSpecials();
+				// 用户要求：统计器里的结果不要加 🔥（最新统计的预测期还没开奖，却被按上一期开奖号标了🔥）—— 这里不再调用 MarkDrawnSpecials()
 				CombineResultCards(rawInput);
 				await HeCaiNav.GoAsync("TmToolStatisticationModeResultPage");
 			}
@@ -400,6 +400,8 @@ public class StatisticationModeController
 	/// </summary>
 	private void MarkDrawnSpecials()
 	{
+		// 用户要求：统计器结果不加 🔥（预测期还没开奖）。保留空实现兼容旧调用。
+		if (true) return;
 		try
 		{
 			List<QFApp.Services.Draw> rows = QFApp.Services.DrawStore.Rows;
