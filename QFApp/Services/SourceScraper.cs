@@ -631,8 +631,16 @@ public static class SourceScraper
 		bool stop = false;
 		// 一个来源可以合并两个列表（Url + Url2，如 5705755 的高手九肖 id/77 + 独家九肖 id/81）
 		List<string> templates = new List<string>();
-		if (!string.IsNullOrEmpty(rule.Url)) templates.Add(rule.Url);
-		if (!string.IsNullOrEmpty(rule.Url2)) templates.Add(rule.Url2);
+		foreach (string t0 in (rule.Url ?? "").Split(new[] { '|', '\n', ';' }, StringSplitOptions.RemoveEmptyEntries))
+		{
+			string tt = t0.Trim();
+			if (tt.Length > 0 && !templates.Contains(tt)) templates.Add(tt);
+		}
+		foreach (string t0 in (rule.Url2 ?? "").Split(new[] { '|', '\n', ';' }, StringSplitOptions.RemoveEmptyEntries))
+		{
+			string tt = t0.Trim();
+			if (tt.Length > 0 && !templates.Contains(tt)) templates.Add(tt);
+		}
 		for (int ti = 0; ti < templates.Count && !stop; ti++)
 		{
 			string tpl = templates[ti];
@@ -1249,6 +1257,13 @@ public static class SourceScraper
 		if (k.Contains("平特一肖") || k.Contains("平特肖") || k.Contains("平特1肖"))
 			return s.Contains("平特一肖") || s.Contains("平特肖") || s.Contains("平特1肖");
 		if (k.Contains("平特一尾")) return s.Contains("平特一尾") || s.Contains("平特尾") || s.Contains("尾");
+		// 九肖/8肖等：详情行可能不带「九肖」字样（如「359期 空谷足音 :【龙牛虎马猪猴羊鸡蛇】」），按行里生肖数量认
+		if (k.Contains("九肖") || k.Contains("9肖") || k.Contains("八肖") || k.Contains("8肖"))
+		{
+			int zc = 0;
+			foreach (char c in s) if (ZodiacChars.IndexOf(c) >= 0) zc++;
+			return zc >= 6;
+		}
 		bool zodiac = k.Contains("肖");
 		bool tail = k.Contains("尾");
 		if (zodiac && !tail) return (s.Contains("肖") || s.Contains("生肖")) && !s.Contains("尾");

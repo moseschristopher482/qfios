@@ -560,7 +560,10 @@ public sealed class ScrapeAgent
 			if (Regex.IsMatch(txt, @"(杀|禁)[^\n]{0,10}合数")) return "杀一合";
 			if (Regex.IsMatch(txt, @"(红|蓝|绿)\s*(单|双)")) return "杀半波";
 			if (Regex.IsMatch(txt, @"(?<!\d)\d\s*尾")) return txt.Contains("七尾") ? "七尾" : "杀一尾";
-			if (txt.Contains("36码") || txt.Contains("三十六码")) return "36码";
+			// 36码 强特征：要么有一长串号码，要么标题/开头就有「36码」；不能因为文末「下一篇：精准36码」就把九肖页误判成36码
+			bool hasLongNums36 = Regex.IsMatch(txt, @"(?:\d{2}[\s,，.．·]*){20,}");
+			string head36 = title + " " + (txt.Length > 240 ? txt.Substring(0, 240) : txt);
+			if ((txt.Contains("36码") || txt.Contains("三十六码")) && (hasLongNums36 || head36.Contains("36码") || head36.Contains("三十六码"))) return "36码";
 			if (Regex.IsMatch(txt, @"(杀|禁)[^\n]{0,24}[鼠牛虎兔龙蛇马羊猴鸡狗猪]")) return "杀一肖";
 			if (Regex.IsMatch(txt, @"(杀|禁)[^\n]{0,16}【?\s*\d{1,2}\s*尾")) return "杀一尾";
 
