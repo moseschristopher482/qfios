@@ -1241,7 +1241,22 @@ public class ScrapeSourcePage : ContentPage
 			string replaceKey = (_editingId ?? "").Trim();
 			string pastedHtml = (_aiHtml.Text ?? "").Trim();
 			if (pastedHtml.Length < 200) pastedHtml = "";
-			ScrapeAgent.AgentResult ar = await _scrapeAgent.RunAsync(url, want, kindHint, replaceKey, feedback, progress, _cts.Token, pastedHtml, "", "");
+			// 全自动：没成功就自动换思路继续（最多 3 轮大尝试，每轮 AI 自己可迭代 25 步），不需要用户点
+			ScrapeAgent.AgentResult ar = null;
+			string autoFb = feedback ?? "";
+			for (int attempt = 1; attempt <= 3; attempt++)
+			{
+				if (attempt > 1)
+				{
+					_scrapeAgent = new ScrapeAgent();
+					SetAiStatus("第 " + (attempt - 1) + " 次没成功，自动换思路继续（第 " + attempt + "/3 轮）…", false);
+				}
+				ar = await _scrapeAgent.RunAsync(url, want, kindHint, replaceKey, autoFb, progress, _cts.Token, pastedHtml, "", "");
+				if (ar != null && ar.Ok && ar.Saved) break;
+				string e0 = ar != null ? (ar.Error ?? "") : "";
+				if (e0.Contains("API Key") || e0.Contains("401") || e0.Contains("402") || e0.Contains("额度") || e0.Contains("已中断")) break;
+				autoFb = "上一次自动尝试失败：" + (e0.Length > 700 ? e0.Substring(0, 700) : e0) + "\n请换完全不同的思路（换 ContentPattern / 换 ItemPattern / 去掉截取 / 检查 iframe、JS、换行），继续 get_html→test_rule→改，直到测试通过并 save_rule；不要停在解释。";
+			}
 			if (ar != null && ar.Ok && ar.Saved)
 			{
 				_aiResult.TextColor = Ok;
@@ -1255,7 +1270,7 @@ public class ScrapeSourcePage : ContentPage
 			_aiResult.TextColor = Hit;
 			_aiResult.Text = err;
 			_aiRetryBtn.IsVisible = true;
-			SetAiStatus("❌ 还没保存成功（原因见下面）。可以直接在下面告诉 AI 哪里不对，点「💬 继续和 AI 说」，或点「🔁 让 AI 再试一次」。", true);
+			SetAiStatus("❌ 已自动尝试 3 轮（每轮最多 25 步）仍未保存成功。可以把下面失败原因看一眼，直接跟 AI 说哪里不对点「💬 继续和 AI 说」，或点「🔁 让 AI 再试一次」继续自动试。", true);
 		}
 		catch (OperationCanceledException)
 		{

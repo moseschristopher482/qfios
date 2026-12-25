@@ -253,11 +253,38 @@ public sealed class AlookBrowserPage : ContentPage
 			catch { }
 
 			_grabBtn.IsEnabled = false;
-			ShowStatus("AI 正在看当前页 → 写规则 → 真测试 → 测通自动保存…（最长约 1-2 分钟）", false);
-			Progress<string> prog = new Progress<string>(delegate (string s) { try { ShowStatus(s ?? "", false); } catch { } });
-			ScrapeAgent agent = new ScrapeAgent();
 			string want = WantForKind(kind, url);
-			ScrapeAgent.AgentResult ar = await agent.RunAsync(url, want, kind, replaceKey, "", prog, CancellationToken.None, html, cookies, "");
+			string autoFb = "";
+			ScrapeAgent.AgentResult ar = null;
+			string lastErr = "";
+			string tip = "";
+			// 全自动：没成功就自动换思路继续，不弹失败框、不等用户点；最多 3 轮大尝试 × 每轮 25 步
+			for (int attempt = 1; attempt <= 3; attempt++)
+			{
+				// 每次都重新取一次当前页（晚渲染的号码可能这时才出来）
+				try
+				{
+					await Task.Delay(attempt == 1 ? 500 : 1200);
+					string h1 = await _web.EvaluateJavaScriptAsync("document.documentElement.outerHTML") ?? "";
+					await Task.Delay(400);
+					string h2 = await _web.EvaluateJavaScriptAsync("document.documentElement.outerHTML") ?? "";
+					if (h2 != null && h2 != "null" && h2.Length > h1.Length) h1 = h2;
+					if (h1 == "null") h1 = "";
+					if (h1.Length > 0) html = h1;
+					string ck = await _web.EvaluateJavaScriptAsync("document.cookie") ?? "";
+					if (ck != "null" && ck.Length > 0) cookies = ck;
+				}
+				catch { }
+				if (html.Length > 220000) html = html.Substring(0, 220000);
+				ShowStatus("AI 自动抓取中（第 " + attempt + "/3 轮）：看当前页 → 写规则 → 真测试 → 自改 → 测通自动保存…", false);
+				Progress<string> prog = new Progress<string>(delegate (string s) { try { ShowStatus(s ?? "", false); } catch { } });
+				ScrapeAgent agent = new ScrapeAgent();
+				ar = await agent.RunAsync(url, want, kind, replaceKey, autoFb, prog, CancellationToken.None, html, cookies, "");
+				if (ar != null && ar.Ok && ar.Saved) break;
+				lastErr = ar != null && !string.IsNullOrEmpty(ar.Error) ? ar.Error : "AI 没配成功";
+				if (lastErr.Contains("API Key") || lastErr.Contains("401") || lastErr.Contains("402") || lastErr.Contains("额度") || lastErr.Contains("已中断")) break;
+				autoFb = "上一次自动尝试失败：" + (lastErr.Length > 700 ? lastErr.Substring(0, 700) : lastErr) + "\n请换完全不同的思路（换 ContentPattern / 换 ItemPattern / 去掉截取 / 注意 iframe、JS、换行；36码多行只匹配一行号码），继续 get_html→test_rule→改，直到通过并 save_rule。";
+			}
 			if (ar != null && ar.Ok && ar.Saved)
 			{
 				ShowStatus("✅ " + ar.Summary, false);
@@ -266,12 +293,11 @@ public sealed class AlookBrowserPage : ContentPage
 			}
 			else
 			{
-				string err = ar != null && !string.IsNullOrEmpty(ar.Error) ? ar.Error : "AI 没配成功";
-				ShowStatus("❌ " + err, true);
-				string tip = "可以刷新页面后重试，或到「抓取源」里点「🤖 让 AI 帮我配」重点跟它说哪里不对（如：要抓36码具体号码，不是期号）。";
-				if (html.Length < 1500) tip += "\n当前页面 HTML 很短（" + html.Length + " 字符），内容可能是 JS 延迟加载/在 iframe 里：等页面完全显示后再点，或把网页源码粘到抓取源 AI 的「粘贴网页源码」。";
-				else if (html.IndexOf("<iframe", StringComparison.OrdinalIgnoreCase) >= 0) tip += "\n当前页面含 iframe，号码可能在 iframe 里：可以点「用 Alook 打开」后复制 iframe 的网址，回到浏览器打开那个地址再抓。";
-				await DisplayAlert("还没成功", err + "\n\n" + tip, "好");
+				string err = lastErr.Length > 0 ? lastErr : "AI 没配成功";
+				ShowStatus("❌ 自动尝试 3 轮仍未成功：" + err, true);
+				if (html.Length < 1500) tip += "\n当前页面 HTML 很短（" + html.Length + " 字符）：内容可能是 JS 延迟加载/在 iframe 里，等页面完全显示后再点「抓取当前页」，或把网页源码粘到抓取源 AI 的「粘贴网页源码」。";
+				else if (html.IndexOf("<iframe", StringComparison.OrdinalIgnoreCase) >= 0) tip += "\n当前页面含 iframe：已自动尝试读取 iframe 内容；如仍失败，点「用 Alook 打开」后复制 iframe 的网址，回到浏览器打开那个地址再抓。";
+				await DisplayAlert("自动尝试 3 轮还没成功", err + "\n\n" + tip + "\n\n可以再点一次「抓取当前页」，它会继续自动换思路试。", "好");
 			}
 		}
 		catch (Exception ex)

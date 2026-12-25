@@ -36,7 +36,7 @@ public sealed class ScrapeAgent
 		public ScrapeRule Rule;
 	}
 
-	private const int MaxRounds = 12;
+	private const int MaxRounds = 25;
 	private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(40) };
 
 	private readonly List<JsonObject> _messages = new List<JsonObject>();
@@ -49,6 +49,8 @@ public sealed class ScrapeAgent
 	private string _presetHtml = "";
 	private string _presetCookies = "";
 	private string _presetHeaders = "";
+	private string _lastTestFail = "";
+	private int _sameFail;
 
 	public void Reset()
 	{
@@ -77,7 +79,12 @@ public sealed class ScrapeAgent
 			_presetHtml = (presetHtml ?? "").Trim();
 			_presetCookies = (presetCookies ?? "").Trim();
 			_presetHeaders = (presetHeaders ?? "").Trim();
-			if (_presetHtml.Length > 200) _html = _presetHtml;
+			if (_presetHtml.Length > 200)
+			{
+				// 页面号码常放在 iframe 里：自动把 iframe 内容也取下来拼进预览 HTML，AI 不用猜
+				try { await AugmentPreviewWithIframesAsync(ct); } catch { }
+				_html = _presetHtml;
+			}
 			if (_url.Length == 0) { res.Error = "网址为空。"; return res; }
 			if (_want.Length == 0) _want = "页面里每期的具体号码/内容（按页面上的一期一条来抓）";
 
@@ -88,7 +95,7 @@ public sealed class ScrapeAgent
 				u.AppendLine("【网址】" + _url);
 				u.AppendLine("【用户要抓什么】" + _want);
 				if (_kindHint.Length > 0) u.AppendLine("【类型提示】" + _kindHint);
-				if (_presetHtml.Length > 200) u.AppendLine("【当前浏览器页面 HTML】已由 App 浏览器读到（" + _presetHtml.Length + " 字符），get_html 会直接返回它，不用重新请求。");
+				if (_presetHtml.Length > 200) u.AppendLine("【当前浏览器页面 HTML】已由 App 浏览器读到（" + _presetHtml.Length + " 字符，已自动把页面里的 iframe 内容也拼进来），get_html 会直接返回它，不用重新请求；test_rule 也会用这份 HTML 测试。");
 				if (_presetCookies.Length > 0) u.AppendLine("【当前浏览器 Cookie】" + TrimText(_presetCookies, 800) + "（test_rule / save_rule 会自动带上）");
 				try
 				{
@@ -172,6 +179,16 @@ public sealed class ScrapeAgent
 						return res;
 					}
 					_messages.Add(new JsonObject { ["role"] = "tool", ["tool_call_id"] = id, ["content"] = TrimText(oc.Text ?? "", 6000) });
+					// 连续同样失败 → 自动提醒换思路（别在同一个错上打转）
+					if (name == "test_rule" && !string.IsNullOrEmpty(_lastFailure))
+					{
+						if (_lastFailure == _lastTestFail) _sameFail++;
+						else { _lastTestFail = _lastFailure; _sameFail = 1; }
+						if (_sameFail >= 2 && _sameFail % 2 == 0)
+						{
+							_messages.Add(new JsonObject { ["role"] = "user", ["content"] = "你已经连续 " + _sameFail + " 次遇到同样的失败。请立刻换思路，不要重复同一写法：1) 去掉或换 ContentPattern（先看 get_html 确认正文在哪）；2) itemPattern 换成匹配整页里真正的号码特征（如连续两位数字/点号/空格/球号）；3) 检查是否要以整行匹配/是否行里有期号；4) 检查是否 iframe/JS（get_html 里搜关键词）；5) 36码 一期分多行时只匹配一行号码即可。改完必须 test_rule 验证，直到通过再 save_rule。" });
+						}
+					}
 				}
 			}
 			res.Error = "AI 试了 " + MaxRounds + " 轮还没保存成功。" + (string.IsNullOrEmpty(_lastFailure) ? "" : "\n最后一次失败原因：" + TrimText(_lastFailure, 1200));
@@ -474,12 +491,60 @@ public sealed class ScrapeAgent
 		catch (Exception ex) { return "❌ 读取网页异常：" + ex.GetType().Name + "：" + ex.Message; }
 	}
 
-	private static async Task<string> FetchHtmlAsync(string url, CancellationToken ct)
+	/// <summary>把页面里的 iframe 内容也取下来拼进 _presetHtml（最多 4 个）。</summary>
+	private async Task AugmentPreviewWithIframesAsync(CancellationToken ct)
+	{
+		try
+		{
+			MatchCollection ms = Regex.Matches(_presetHtml, @"<iframe[^>]*?\bsrc\s*=\s*[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+			if (ms.Count == 0) return;
+			List<string> urls = new List<string>();
+			foreach (Match m in ms)
+			{
+				string src = (m.Groups[1].Value ?? "").Trim();
+				if (src.Length == 0 || src.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase) || src.StartsWith("about:", StringComparison.OrdinalIgnoreCase)) continue;
+				string abs;
+				try { abs = new Uri(new Uri(_url), src).ToString(); } catch { abs = src; }
+				if (!abs.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
+				if (!urls.Contains(abs)) urls.Add(abs);
+				if (urls.Count >= 4) break;
+			}
+			if (urls.Count == 0) return;
+			StringBuilder extra = new StringBuilder();
+			foreach (string u in urls)
+			{
+				ct.ThrowIfCancellationRequested();
+				string h = await FetchHtmlAsync(u, ct, _presetCookies, _presetHeaders);
+				if (string.IsNullOrEmpty(h)) continue;
+				h = Regex.Replace(h, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
+				h = Regex.Replace(h, @"<style[\s\S]*?</style>", "", RegexOptions.IgnoreCase);
+				extra.Append("\n<!-- iframe src=").Append(u).Append(" -->\n").Append(h).Append("\n");
+			}
+			if (extra.Length > 0) _presetHtml = _presetHtml + extra.ToString();
+		}
+		catch (OperationCanceledException) { throw; }
+		catch { }
+	}
+
+	private static async Task<string> FetchHtmlAsync(string url, CancellationToken ct, string cookies = null, string headers = null)
 	{
 		using HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url);
 		req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1");
 		req.Headers.TryAddWithoutValidation("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
 		req.Headers.TryAddWithoutValidation("Accept-Language", "zh-CN,zh;q=0.9");
+		try { if (!string.IsNullOrEmpty(cookies)) req.Headers.TryAddWithoutValidation("Cookie", cookies); } catch { }
+		try
+		{
+			if (!string.IsNullOrEmpty(headers))
+			{
+				foreach (string line in headers.Replace("\r", "").Split('\n'))
+				{
+					int c = line.IndexOf(':');
+					if (c > 0) req.Headers.TryAddWithoutValidation(line.Substring(0, c).Trim(), line.Substring(c + 1).Trim());
+				}
+			}
+		}
+		catch { }
 		using HttpResponseMessage resp = await Http.SendAsync(req, ct);
 		if (!resp.IsSuccessStatusCode) return "";
 		byte[] bytes = await resp.Content.ReadAsByteArrayAsync(ct);
