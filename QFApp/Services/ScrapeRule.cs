@@ -22,6 +22,12 @@ namespace QFApp.Services;
 /// </summary>
 public sealed class ScrapeRule
 {
+	/// <summary>「抓取当前页」选择类型时默认完整列出的标准类型（还会并入现有抓取源里自定义的类型）。</summary>
+	public static readonly string[] StandardKinds =
+	{
+		"36码", "三肖", "四肖", "五肖", "七尾", "一肖", "一肖中特", "二肖中特",
+		"平特一肖", "平特肖", "杀一肖", "杀一尾", "杀二尾", "杀半波", "杀一合", "合数"
+	};
 	/// <summary>
 	/// 稳定 Id：内置规则写在代码里（如 am1x），用户自建规则由 ScrapeRuleStore 生成（c-xxxx）。
 	/// XY\抓取源.json 靠它匹配「同一条源」；老存档（scrape_rules.json）里没有 Id 的按 Name 匹配。

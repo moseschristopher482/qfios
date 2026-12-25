@@ -51,6 +51,7 @@ public sealed class ScrapeAgent
 	private string _presetHeaders = "";
 	private string _lastTestFail = "";
 	private int _sameFail;
+	private string _mismatch = "";
 
 	public void Reset()
 	{
@@ -76,6 +77,7 @@ public sealed class ScrapeAgent
 			_want = (want ?? "").Trim();
 			_kindHint = (kindHint ?? "").Trim();
 			_replaceKey = (replaceKey ?? "").Trim();
+			_mismatch = "";
 			_presetHtml = (presetHtml ?? "").Trim();
 			_presetCookies = (presetCookies ?? "").Trim();
 			_presetHeaders = (presetHeaders ?? "").Trim();
@@ -179,6 +181,13 @@ public sealed class ScrapeAgent
 						return res;
 					}
 					_messages.Add(new JsonObject { ["role"] = "tool", ["tool_call_id"] = id, ["content"] = TrimText(oc.Text ?? "", 6000) });
+					if (!string.IsNullOrEmpty(_mismatch))
+					{
+						res.Ok = false;
+						res.Saved = false;
+						res.Error = _mismatch;
+						return res;
+					}
 					// 连续同样失败 → 自动提醒换思路（别在同一个错上打转）
 					if (name == "test_rule" && !string.IsNullOrEmpty(_lastFailure))
 					{
@@ -226,6 +235,7 @@ public sealed class ScrapeAgent
 		sb.AppendLine("6. 规则在 App 里是**按行匹配**的（<br> 换行后一行一行试 itemPattern）；行里没有期号时，程序会沿用上一行的期号。");
 		sb.AppendLine("7. 不要轻易放弃：test_rule 失败就看返回原因（没匹配到 / 值是期号 / 号码数量不对 / 只抓到部分行），改正则或 contentPattern 再测。至少验证抓到的值里有具体号码、数量符合用户要求（如 36 个）后再 save_rule。");
 		sb.AppendLine("8. 保存成功后立刻结束，回复简短结果：类型、来源名、抓到几期/几条、示例值。");
+		sb.AppendLine("9. **类型选错必须提示**：如果 test_rule 返回「类型可能选错了」（例如用户选 36码，但页面其实是杀一肖/合数/七尾），**不要改规则硬凑、不要保存**，立刻结束并告诉用户：页面实际是什么类型、建议重新选择哪个类型。");
 		return sb.ToString();
 	}
 
@@ -336,6 +346,7 @@ public sealed class ScrapeAgent
 			var t = await TestCandidateAsync(r, _url, _want, ct, _presetHtml);
 			oc.Text = t.report;
 			_lastFailure = t.pass ? "" : t.report;
+			if (!t.pass && (t.report ?? "").Contains("类型可能选错")) _mismatch = t.report;
 			return oc;
 		}
 		if (name == "save_rule")
@@ -415,6 +426,13 @@ public sealed class ScrapeAgent
 				int periods = rows.Select(x => x.Period).Distinct().Count();
 				sb.AppendLine("期数=" + periods + "；每期条数示例：" + string.Join("，", rows.GroupBy(x => x.Period).OrderByDescending(g => g.Key).Take(3).Select(g => g.Key + "期=" + g.Count() + "条")));
 			}
+			// 类型是否选错：页面内容/抓到的值 vs 用户选的类型（选错了要提示，不能强行保存）
+			try
+			{
+				string mm = KindMismatch(rule.Kind, sr, previewHtml ?? rule.PreviewHtml, want);
+				if (mm.Length > 0) return (false, mm, "");
+			}
+			catch { }
 			if (ScrapeRuleAi.ValuesLookLikePeriod(sr))
 			{
 				string smp = ScrapeRuleAi.ValueSample(sr);
@@ -440,6 +458,125 @@ public sealed class ScrapeAgent
 		{
 			return (false, "❌ 测试异常：" + ex.GetType().Name + "：" + ex.Message, "");
 		}
+	}
+
+	/// <summary>页面标题/正文最前面像是什么类型（36码/杀一肖/杀一合/合数/七尾/一肖…）；拿不准返回空。</summary>
+	private static string DetectPageKind(string html)
+	{
+		try
+		{
+			if (string.IsNullOrEmpty(html)) return "";
+			string txt = Regex.Replace(html, @"<script[\s\S]*?</script>", " ", RegexOptions.IgnoreCase);
+			txt = Regex.Replace(txt, @"<style[\s\S]*?</style>", " ", RegexOptions.IgnoreCase);
+			txt = Regex.Replace(txt, @"<[^>]+>", " ");
+			txt = Regex.Replace(txt, @"\s+", " ");
+			if (txt.Length > 2600) txt = txt.Substring(0, 2600);
+			(string name, string[] keys)[] pats =
+			{
+				("36码", new[] { "36码", "爆稳36码", "三十六码" }),
+				("杀一肖", new[] { "杀一肖", "杀肖", "一肖杀", "无错杀肖" }),
+				("杀一合", new[] { "杀一合", "杀合" }),
+				("合数", new[] { "合数" }),
+				("平特一肖", new[] { "平特一肖" }),
+				("平特肖", new[] { "平特肖" }),
+				("一肖中特", new[] { "一肖中特", "①肖中特" }),
+				("二肖中特", new[] { "二肖中特", "②肖中特" }),
+				("七尾", new[] { "七尾", "七尾中特" }),
+				("三肖", new[] { "三肖" }),
+				("四肖", new[] { "四肖" }),
+				("五肖", new[] { "五肖" }),
+				("一肖", new[] { "一肖", "①肖" }),
+				("杀半波", new[] { "杀半波" }),
+				("杀一尾", new[] { "杀一尾" }),
+				("杀二尾", new[] { "杀二尾" })
+			};
+			int bestAt = int.MaxValue, bestLen = 0;
+			string best = "";
+			foreach (var pat in pats)
+			{
+				foreach (string k in pat.keys)
+				{
+					int at = txt.IndexOf(k, StringComparison.OrdinalIgnoreCase);
+					if (at < 0) continue;
+					if (at < bestAt || (at == bestAt && k.Length > bestLen)) { bestAt = at; bestLen = k.Length; best = pat.name; }
+				}
+			}
+			return best;
+		}
+		catch { return ""; }
+	}
+
+	private static bool KindCompatible(string chosen, string expected)
+	{
+		string c = chosen ?? "", e = expected ?? "";
+		if (e.Length == 0) return true;
+		if (e == "36码") return c.Contains("36码") || c.Contains("三十六码") || c.Contains("36个");
+		if (e == "杀一肖") return c.Contains("杀") && (c.Contains("一肖") || c.Contains("杀肖") || c.Contains("肖"));
+		if (e == "杀一合" || e == "合数") return c.Contains("合");
+		if (e == "平特一肖" || e == "平特肖") return c.Contains("平特") && c.Contains("肖");
+		if (e == "一肖中特") return c.Contains("一肖中特") || c.Contains("①肖中特");
+		if (e == "二肖中特") return c.Contains("二肖中特") || c.Contains("②肖中特");
+		if (e == "七尾") return c.Contains("尾");
+		if (e == "三肖" || e == "四肖" || e == "五肖") return c.Contains(e);
+		if (e == "一肖") return c.Contains("一肖") && !c.Contains("杀") && !c.Contains("平特") && !c.Contains("中特");
+		if (e == "杀半波") return c.Contains("半波") && c.Contains("杀");
+		if (e == "杀一尾") return c.Contains("尾") && c.Contains("杀");
+		if (e == "杀二尾") return c.Contains("尾") && c.Contains("杀");
+		return c.Contains(e);
+	}
+
+	/// <summary>类型选错检测：返回提示文本；空=没发现问题。</summary>
+	private static string KindMismatch(string kind, SourceResult sr, string html, string want)
+	{
+		try
+		{
+			string k = (kind ?? "").Trim();
+			if (k.Length == 0) return "";
+			string expected = DetectPageKind(html);
+			// 1) 页面显示的类型和用户选的不一致
+			if (expected.Length > 0 && !KindCompatible(k, expected))
+			{
+				return "❌ 类型可能选错了：你选的是「" + k + "」，但页面内容看起来是「" + expected + "」。\n请不要保存；请确认页面实际类型后重新选择（建议选「" + expected + "」）。如果确实要抓「" + k + "」，请告诉我。";
+			}
+			// 2) 抓到的值明显不像所选类型
+			List<StatRow> rows = sr != null && sr.Rows != null ? sr.Rows : new List<StatRow>();
+			if (rows.Count == 0) return "";
+			StatRow top = rows.OrderByDescending(x => x.Period).FirstOrDefault();
+			string v = top != null ? (top.Value ?? "") : "";
+			if (v.Length == 0) return "";
+			bool hasZodiac = v.IndexOfAny("鼠牛虎兔龙蛇马羊猴鸡狗猪".ToCharArray()) >= 0;
+			if (k.Contains("肖"))
+			{
+				if (!hasZodiac)
+					return "❌ 类型可能选错了：你选的是「" + k + "」（要生肖），但抓到的是「" + Shorten(v, 60) + "」，里面没有生肖。" + (expected.Length > 0 ? "页面看起来是「" + expected + "」。" : "") + "\n请不要保存；请重新选择类型。";
+			}
+			else if (k.Contains("半波"))
+			{
+				bool hw = v.Contains("红") || v.Contains("蓝") || v.Contains("绿");
+				if (!hw)
+					return "❌ 类型可能选错了：你选的是「" + k + "」（要半波：红单/蓝双…），但抓到的是「" + Shorten(v, 60) + "」。" + (expected.Length > 0 ? "页面看起来是「" + expected + "」。" : "") + "\n请不要保存；请重新选择类型。";
+			}
+			else if (k.Contains("尾") && !k.Contains("杀"))
+			{
+				bool tailLike = v.Contains("尾");
+				if (!tailLike)
+				{
+					string[] toks = v.Split(new[] { ' ', ',', '，', '、' }, StringSplitOptions.RemoveEmptyEntries);
+					tailLike = toks.Length > 0;
+					foreach (string t in toks) { int n; if (!int.TryParse(t.Trim().TrimEnd('尾'), out n) || n < 0 || n > 9) { tailLike = false; break; } }
+				}
+				if (!tailLike)
+					return "❌ 类型可能选错了：你选的是「" + k + "」（要尾数 0-9），但抓到的是「" + Shorten(v, 60) + "」。" + (expected.Length > 0 ? "页面看起来是「" + expected + "」。" : "") + "\n请不要保存；请重新选择类型。";
+			}
+			else if ((k.Contains("36码") || k.Contains("三十六码")) && !k.Contains("杀"))
+			{
+				int nums = Regex.Matches(v, @"\d{1,2}").Count;
+				if (nums < 25)
+					return "❌ 类型可能选错了：你选的是「" + k + "」（每期要 36 个号码），但每期只抓到 " + nums + " 个号码（" + Shorten(v, 60) + "）。" + (expected.Length > 0 ? "页面看起来是「" + expected + "」。" : "") + "\n请不要保存；请重新选择类型。";
+			}
+			return "";
+		}
+		catch { return ""; }
 	}
 
 	private ScrapeRule BuildRule(string kind, string name, string itemPattern, string contentPattern, string listPattern, string url)

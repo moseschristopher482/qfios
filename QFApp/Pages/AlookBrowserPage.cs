@@ -30,6 +30,8 @@ public sealed class AlookBrowserPage : ContentPage
 	private readonly Button _grabBtn;
 	private string _currentUrl = "";
 	private bool _started;
+	private Grid _root;
+	private TaskCompletionSource<string> _pickTcs;
 
 	public AlookBrowserPage()
 	{
@@ -98,6 +100,7 @@ public sealed class AlookBrowserPage : ContentPage
 			Content = _web
 		};
 		root.Add(webBox, 0, 4);
+		_root = root;
 		Content = root;
 
 		_web.Navigating += delegate (object s, WebNavigatingEventArgs e)
@@ -171,6 +174,94 @@ public sealed class AlookBrowserPage : ContentPage
 		return s.Length <= max ? s : s.Substring(0, max) + "…";
 	}
 
+	/// <summary>App 内完整类型选择列表（标准类型 + 现有自定义类型），滚动显示全部，选错还能在抓取时被提示重选。</summary>
+	private async Task<string> PickKindAsync()
+	{
+		List<string> kinds = new List<string>();
+		foreach (string k in ScrapeRule.StandardKinds) if (!string.IsNullOrEmpty(k) && !kinds.Contains(k)) kinds.Add(k);
+		try
+		{
+			foreach (var info in ScrapeRuleStore.Infos())
+			{
+				if (info == null || info.Rule == null) continue;
+				string k = (info.Rule.Kind ?? "").Trim();
+				if (k.Length > 0 && !kinds.Contains(k)) kinds.Add(k);
+			}
+		}
+		catch { }
+		try
+		{
+			foreach (ScrapeRule b in ScrapeRule.Builtin())
+			{
+				if (b == null) continue;
+				string k = (b.Kind ?? "").Trim();
+				if (k.Length > 0 && !kinds.Contains(k)) kinds.Add(k);
+			}
+		}
+		catch { }
+		try
+		{
+			string saved = Preferences.Get("ui.kind_order", "") ?? "";
+			foreach (string tok in saved.Split('|'))
+			{
+				string k = (tok ?? "").Trim();
+				if (k.Length > 0 && !kinds.Contains(k)) kinds.Add(k);
+			}
+		}
+		catch { }
+
+		_pickTcs = new TaskCompletionSource<string>();
+		if (_root == null) return null;
+		Grid overlay = new Grid { BackgroundColor = Color.FromArgb("#99000000") };
+		Border card = new Border
+		{
+			BackgroundColor = Colors.White,
+			StrokeThickness = 0,
+			StrokeShape = new RoundRectangle { CornerRadius = 16 },
+			Padding = new Thickness(14, 12, 14, 10),
+			WidthRequest = 320,
+			HorizontalOptions = LayoutOptions.Center,
+			VerticalOptions = LayoutOptions.Center
+		};
+		VerticalStackLayout v = new VerticalStackLayout { Spacing = 6 };
+		v.Children.Add(new Label { Text = "抓取当前页 → 存到哪个类型？", FontSize = 15, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, HorizontalOptions = LayoutOptions.Center });
+		v.Children.Add(new Label { Text = "全部类型都在下面，可上下滑动；如果选错类型，抓取测试时会提示你重新选。", FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap, HorizontalOptions = LayoutOptions.Center });
+		VerticalStackLayout list = new VerticalStackLayout { Spacing = 2 };
+		foreach (string k in kinds)
+		{
+			string captured = k;
+			Button b = new Button
+			{
+				Text = k,
+				FontSize = 13.5,
+				HeightRequest = 38,
+				CornerRadius = 8,
+				Padding = new Thickness(8, 0),
+				BackgroundColor = Color.FromArgb("#F5F7FA"),
+				TextColor = TitleColor,
+				HorizontalOptions = LayoutOptions.Fill
+			};
+			b.Clicked += delegate { try { if (_pickTcs != null) _pickTcs.TrySetResult(captured); } catch { } };
+			list.Children.Add(b);
+		}
+		ScrollView sv = new ScrollView { Content = list, MaximumHeightRequest = 380 };
+		v.Children.Add(sv);
+		Button newBtn = new Button { Text = "＋ 新建类型…", FontSize = 13, HeightRequest = 38, CornerRadius = 8, BackgroundColor = Color.FromArgb("#E7F7EE"), TextColor = Color.FromArgb("#1F7A45") };
+		newBtn.Clicked += delegate { try { if (_pickTcs != null) _pickTcs.TrySetResult("__new__"); } catch { } };
+		v.Children.Add(newBtn);
+		Button cancel = new Button { Text = "取消", FontSize = 13, HeightRequest = 38, CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor };
+		cancel.Clicked += delegate { try { if (_pickTcs != null) _pickTcs.TrySetResult(null); } catch { } };
+		v.Children.Add(cancel);
+		card.Content = v;
+		overlay.Children.Add(card);
+		_root.Children.Add(overlay);
+		string result = null;
+		try { result = await _pickTcs.Task; } catch { }
+		try { _root.Children.Remove(overlay); } catch { }
+		_pickTcs = null;
+		return result;
+	}
+
 	/// <summary>按用户选/建的类型，拼一句「要抓什么」给 AI 代理。</summary>
 	private static string WantForKind(string kind, string url)
 	{
@@ -202,25 +293,13 @@ public sealed class AlookBrowserPage : ContentPage
 				return;
 			}
 
-			// 1) 弹出选择类型：现有类型 + 新建类型
-			List<string> opts = new List<string>();
-			try
-			{
-				foreach (var info in ScrapeRuleStore.Infos())
-				{
-					if (info == null || info.Rule == null) continue;
-					string k = (info.Rule.Kind ?? "").Trim();
-					if (k.Length > 0 && !opts.Contains(k)) opts.Add(k);
-				}
-			}
-			catch { }
-			opts.Add("＋ 新建类型…");
-			string pick = await DisplayActionSheet("抓取当前页 → 存到哪个类型？", "取消", null, opts.ToArray());
-			if (string.IsNullOrEmpty(pick) || pick == "取消") return;
+			// 1) 弹出完整的类型选择列表（App 内滚动列表，不会像系统 ActionSheet 那样显示不全）
+			string pick = await PickKindAsync();
+			if (pick == null) return;
 			string kind = pick;
-			if (pick.StartsWith("＋ 新建类型", StringComparison.Ordinal))
+			if (pick == "__new__")
 			{
-				kind = await DisplayPromptAsync("新建类型", "类型名称（如 36码 / 七尾 / 一肖 / 平特一肖）", "开始抓取", "取消", "", -1, Keyboard.Text);
+				kind = await DisplayPromptAsync("新建类型", "类型名称（如 36码 / 七尾 / 一肖 / 平特一肖 / 合数）", "开始抓取", "取消", "", -1, Keyboard.Text);
 				kind = (kind ?? "").Trim();
 				if (kind.Length == 0) return;
 			}
@@ -297,6 +376,15 @@ public sealed class AlookBrowserPage : ContentPage
 				ShowStatus("❌ 自动尝试 3 轮仍未成功：" + err, true);
 				if (html.Length < 1500) tip += "\n当前页面 HTML 很短（" + html.Length + " 字符）：内容可能是 JS 延迟加载/在 iframe 里，等页面完全显示后再点「抓取当前页」，或把网页源码粘到抓取源 AI 的「粘贴网页源码」。";
 				else if (html.IndexOf("<iframe", StringComparison.OrdinalIgnoreCase) >= 0) tip += "\n当前页面含 iframe：已自动尝试读取 iframe 内容；如仍失败，点「用 Alook 打开」后复制 iframe 的网址，回到浏览器打开那个地址再抓。";
+				if (err.Contains("类型可能选错"))
+				{
+					bool reselect = await DisplayAlert("类型可能选错了", err + "\n\n要重新选择类型吗？", "重新选择类型", "先不选");
+					if (reselect)
+					{
+						await GrabCurrentPageAsync();
+					}
+					return;
+				}
 				await DisplayAlert("自动尝试 3 轮还没成功", err + "\n\n" + tip + "\n\n可以再点一次「抓取当前页」，它会继续自动换思路试。", "好");
 			}
 		}
