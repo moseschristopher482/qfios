@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -105,9 +106,12 @@ public sealed class MultiStatResult
 public static class SourceScraper
 {
 	/// <summary>列表源里并发抓详情的上限（用户要求 6~8）。</summary>
+	private static readonly ConcurrentDictionary<string, SemaphoreSlim> HostGates = new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
+	private static readonly SemaphoreSlim HostGateInit = new SemaphoreSlim(1, 1);
+
 	private const int MaxDetailParallel = 3;   // 列表→详情并发（3~5）
 	/// <summary>来源之间的并发数：某个站点被墙/超时不会拖住别的源。</summary>
-	private const int MaxSourceParallel = 3;
+	private const int MaxSourceParallel = 3;   // 来源间并发（同站点另有 3 并发上限）
 	private const string ZodiacChars = "鼠牛虎兔龙蛇马羊猴鸡狗猪";
 	private static readonly Regex PeriodRe = new Regex(@"(?<!\d)(\d{1,4})\s*期", RegexOptions.Compiled);
 
@@ -327,7 +331,7 @@ public static class SourceScraper
 						XyProgress.Checkpoint();
 						progress?.Report("来源 " + (idx + 1) + "/" + rules.Count + "：" + rule.Name);
 						DateTime t0 = DateTime.Now;
-						int timeoutSec = 20;
+						int timeoutSec = 35;
 						try { int v; if (int.TryParse(Environment.GetEnvironmentVariable("QFAPP_SOURCE_TIMEOUT"), out v) && v >= 3) timeoutSec = v; } catch { }
 						SourceResult sr = null;
 						string why = "";
@@ -638,7 +642,7 @@ public static class SourceScraper
 			{
 				using (CancellationTokenSource dts = CancellationTokenSource.CreateLinkedTokenSource(ct))
 				{
-					dts.CancelAfter(TimeSpan.FromSeconds(8));
+					dts.CancelAfter(TimeSpan.FromSeconds(15));
 					html = await GetAsync(listUrl, dts.Token, "列表页", rule);
 				}
 			}
@@ -685,7 +689,7 @@ public static class SourceScraper
 					{
 						using (CancellationTokenSource dts = CancellationTokenSource.CreateLinkedTokenSource(ct))
 						{
-							dts.CancelAfter(TimeSpan.FromSeconds(8));
+							dts.CancelAfter(TimeSpan.FromSeconds(15));
 							await Task.Delay(150, ct);
 						html = await GetAsync(it.Url, dts.Token, "详情页", rule);
 						}
@@ -736,7 +740,7 @@ public static class SourceScraper
 			{
 				using (CancellationTokenSource dts = CancellationTokenSource.CreateLinkedTokenSource(ct))
 				{
-					dts.CancelAfter(TimeSpan.FromSeconds(8));
+					dts.CancelAfter(TimeSpan.FromSeconds(15));
 					html = await GetAsync(url, dts.Token, "详情页", rule);
 				}
 			}
@@ -940,7 +944,7 @@ public static class SourceScraper
 					{
 					using (CancellationTokenSource dts = CancellationTokenSource.CreateLinkedTokenSource(ct))
 					{
-						dts.CancelAfter(TimeSpan.FromSeconds(8));
+						dts.CancelAfter(TimeSpan.FromSeconds(15));
 						await Task.Delay(150, ct);
 						html = await GetAsync(it.Url, dts.Token, "详情页", rule);
 					}
@@ -1665,35 +1669,62 @@ public static class SourceScraper
 			if (!string.IsNullOrEmpty(rendered)) return rendered;
 		}
 
-		int extra = rule != null ? Math.Max(0, Math.Min(3, rule.RetryCount)) : 1;
-		int attempts = 1 + extra;
-		Exception last = null;
-		for (int attempt = 0; attempt < attempts; attempt++)
+		// 同一站点最多 3 个并发：列表源会同时抓很多详情页，并发太高会被站点直接断连接（网络连接丢失）
+		SemaphoreSlim hostGate = null;
+		try
 		{
-			if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
+			string host = new Uri(url).Host.ToLowerInvariant();
+			hostGate = HostGates.GetOrAdd(host, delegate { return new SemaphoreSlim(3, 3); });
+		}
+		catch { }
+		if (hostGate != null) await hostGate.WaitAsync(ct);
+		Exception last = null;
+		try
+		{
+			int extra = rule != null ? Math.Max(0, Math.Min(4, rule.RetryCount)) : 1;
+			// 用户反馈：原先能抓的 aa5705755 等站点现在常报“网络连接丢失/超时” → 临时性错误至少重试 3 次
+			int attempts = Math.Max(1 + extra, 3);
+			for (int attempt = 0; attempt < attempts; attempt++)
+			{
+				if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
+				try
+				{
+					return await GetOnceAsync(url, ct, rule);
+				}
+				catch (OperationCanceledException oce) when (!ct.IsCancellationRequested)
+				{
+					// HttpClient 的 25 秒超时也是 OperationCanceledException，这里当成超时重试
+					last = new TimeoutException("请求超时（" + Http.Timeout.TotalSeconds.ToString("0") + " 秒）", oce);
+				}
+				catch (OperationCanceledException)
+				{
+					throw;
+				}
+				catch (Exception ex)
+				{
+					last = ex;
+					// HTTP 4xx 不是临时问题，不重试（408 超时 / 429 限流除外）
+					string msg = ex.Message ?? "";
+					if (msg.StartsWith("HTTP 4", StringComparison.Ordinal) && !msg.StartsWith("HTTP 408", StringComparison.Ordinal) && !msg.StartsWith("HTTP 429", StringComparison.Ordinal)) break;
+				}
+				if (attempt < attempts - 1) await Task.Delay(500 + attempt * 600, ct);
+			}
+			// 直连多次失败 → 再用内置 WKWebView（和 Safari/Alook 同引擎）抓一次：有些站只认浏览器/会断直连
 			try
 			{
-				return await GetOnceAsync(url, ct, rule);
+				if (rule == null || !rule.UseWebView)
+				{
+					string rendered2 = await ScrapeWebView.FetchHtmlAsync(url, TimeSpan.FromSeconds(25));
+					if (!string.IsNullOrEmpty(rendered2)) return rendered2;
+				}
 			}
-			catch (OperationCanceledException oce) when (!ct.IsCancellationRequested)
-			{
-				// HttpClient 的 25 秒超时也是 OperationCanceledException，这里当成超时重试
-				last = new TimeoutException("请求超时（" + Http.Timeout.TotalSeconds.ToString("0") + " 秒）", oce);
-			}
-			catch (OperationCanceledException)
-			{
-				throw;
-			}
-			catch (Exception ex)
-			{
-				last = ex;
-				// HTTP 4xx 不是临时问题，不重试
-				string msg = ex.Message ?? "";
-				if (msg.StartsWith("HTTP 4", StringComparison.Ordinal)) break;
-			}
-			await Task.Delay(700, ct);
+			catch { }
+			throw new Exception((what ?? "页面") + " 打不开：" + Describe(last));
 		}
-		throw new Exception((what ?? "页面") + " 打不开：" + Describe(last));
+		finally
+		{
+			try { if (hostGate != null) hostGate.Release(); } catch { }
+		}
 	}
 
 	private static async Task<string> GetOnceAsync(string url, CancellationToken ct, ScrapeRule rule)

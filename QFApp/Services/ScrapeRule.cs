@@ -233,6 +233,21 @@ public sealed class ScrapeRule
 				StatsTitle = "刘半仙爆稳36码：每期 36 个号码（3 行×12 个）",
 				Encoding = "自动"
 			},
+			// 用户给的 99818 金虎堂【捍卫强者】七尾中特：359期七尾：2731098 开:？00 对
+			// 7 个尾数可能连写、被 span 高亮拆开或带空格；ParsePage 对七尾有宽松兜底（跨 span/空格/连写都认 7 个不同尾数）
+			new ScrapeRule
+			{
+				Id = "99818-qiwei",
+				Name = "七尾中特（99818 金虎堂）",
+				Kind = "七尾",
+				Url = "https://b.99818.vip/gsb.Aspx?id=023",
+				ItemPattern = @"(?<period>\d{3})期七尾[：:]\s*(?<value>[\d\s]+?)\s*开",
+				Marker = "七尾",
+				SourceName = "99818 金虎堂 七尾中特",
+				StatsTitle = "金虎堂 捍卫强者 七尾中特：每期 7 个尾数",
+				Encoding = "自动",
+				RetryCount = 2
+			},
 			// 用户给的 28899 至死不渝【36码中特】：每期 36 个号码分 3 行（每行 12 个，点号分隔，个别数字被空格/高亮拆开，如 29.28. 17 .26）
 			// 换行处没有期号，靠 ParsePage 的 lastPeriod 续上；抓完合并同源同期 3 行为一条 36 个号码
 			new ScrapeRule
