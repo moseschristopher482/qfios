@@ -1988,10 +1988,12 @@ public static class SourceStatsFormat
 			foreach (var g in tc.GroupBy(x => x.Value).OrderBy(g2 => g2.Key))
 			{
 				List<int> ts = g.Select(x => x.Key).OrderBy(x => x).ToList();
-				lines.Add("〖" + g.Key + "次〗:" + string.Join(",", ts.Select(t => t + "尾")) + ",(" + ts.Count + "码)");
+				lines.Add("〖" + g.Key.ToString("00") + "次〗:" + string.Join(",", ts.Select(t => t + "尾")) + ",(" + ts.Count + "码)");
 			}
 		}
-		else if (r.Kind == "一肖" || r.Kind == "杀一肖" || r.Kind == "平特一肖" || r.Kind == "平特肖" || r.Kind.Contains("肖中特"))
+		// 所有「肖」类（一肖/九肖/八肖/六肖/三肖/四肖/五肖/平特肖/肖中特…）都按 12 生肖逐个计数：
+		// 九肖一个人有 9 个生肖，每个生肖 +1（不再把一整组 9 肖当成一种值 → 60 人=60 种没意义）
+		else if (!string.IsNullOrEmpty(r.Kind) && r.Kind.Contains("肖"))
 		{
 			// 生肖出现次数：按字数统计（一个人可能写「鼠狗兔」多肖），次数升序，同次数并列
 			Dictionary<string, int> zc = new Dictionary<string, int>();
@@ -2009,7 +2011,7 @@ public static class SourceStatsFormat
 			foreach (var g in zc.GroupBy(x => x.Value).OrderBy(g2 => g2.Key))
 			{
 				List<string> zs = g.Select(x => x.Key).OrderBy(z => Zodiac.IndexOf(z[0])).ToList();
-				lines.Add("〖" + g.Key + "次〗:" + string.Join(",", zs) + ",(" + zs.Count + "码)");
+				lines.Add("〖" + g.Key.ToString("00") + "次〗:" + string.Join(",", zs) + ",(共" + zs.Count + "个)");
 			}
 		}
 		else
