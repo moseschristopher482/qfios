@@ -609,9 +609,12 @@ public class AiPage : ContentPage
 		attachRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		attachRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		attachRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		attachRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		attachRow.Add(Btn("📎 文件", false, delegate { RunSafe(AttachFileAsync, "选文件"); }), 0, 0);
 		attachRow.Add(Btn("🖼 图片", false, delegate { RunSafe(PickImageAsync, "选图片"); }), 1, 0);
 		attachRow.Add(Btn("📤 分享", false, delegate { RunSafe(ShareLastAsync, "分享"); }), 2, 0);
+		// 用户要求：把当前彩种/最新开奖/当前统计 + 输入框需求发给 DSH Go（系统分享面板选 DSH Go）
+		attachRow.Add(Btn("🤖 DSH Go", false, delegate { RunSafe(ShareToDshGoAsync, "DSH Go"); }), 3, 0);
 		root.Children.Add(attachRow);
 
 		// 用户要求：去掉「存脚本」和「Pythonista」两行按钮，把空间留给对话区
@@ -2710,6 +2713,14 @@ public class AiPage : ContentPage
 		{
 			AddBubble("assistant", "图片处理失败：" + ex.Message);
 		}
+	}
+
+	/// <summary>把当前彩种/最新开奖/当前统计 + 输入框里的需求，整理后发给 DSH Go。</summary>
+	private async Task ShareToDshGoAsync()
+	{
+		string note = (_input.Text ?? "").Trim();
+		string prompt = DshGoShare.BuildPrompt(note);
+		await DshGoShare.ShareAsync(this, prompt);
 	}
 
 	/// <summary>把上一条 AI 回复分享出去。</summary>
