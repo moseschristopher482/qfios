@@ -556,7 +556,8 @@ public sealed class ScrapeAgent
 			catch { }
 
 			// 1) 正文取值特征（最可靠）
-			if (Regex.IsMatch(txt, @"【\s*\d{1,2}\s*合\s*】") || Regex.IsMatch(txt, @"(?<!\d)\d{1,2}\s*合(?!尾)")) return "杀一合";
+			if (Regex.IsMatch(txt, @"【\s*\d{1,2}\s*合\s*】") || Regex.IsMatch(txt, @"(?<!\d)\d{1,2}\s*合(?!尾|彩)")) return "杀一合";
+			if (Regex.IsMatch(txt, @"(杀|禁)[^\n]{0,10}合数")) return "杀一合";
 			if (Regex.IsMatch(txt, @"(红|蓝|绿)\s*(单|双)")) return "杀半波";
 			if (Regex.IsMatch(txt, @"(?<!\d)\d\s*尾")) return txt.Contains("七尾") ? "七尾" : "杀一尾";
 			if (txt.Contains("36码") || txt.Contains("三十六码")) return "36码";
@@ -613,7 +614,7 @@ public sealed class ScrapeAgent
 			if (c.Contains("36码") || c.Contains("三十六码"))
 				return hasLongNumbers;   // 要真有一长串号码，不能只看导航里写了 36码
 			if (c.Contains("合"))
-				return Regex.IsMatch(txt, @"【\s*\d{1,2}\s*合\s*】") || Regex.IsMatch(txt, @"(?<!\d)\d{1,2}\s*合(?!尾)");
+				return Regex.IsMatch(txt, @"【\s*\d{1,2}\s*合\s*】") || Regex.IsMatch(txt, @"(?<!\d)\d{1,2}\s*合(?!尾|彩)");
 			if (c.Contains("半波"))
 				return Regex.IsMatch(txt, @"(红|蓝|绿)\s*(单|双)");
 			if (c.Contains("杀") && c.Contains("尾"))

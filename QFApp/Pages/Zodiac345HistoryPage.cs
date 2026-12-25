@@ -1244,6 +1244,16 @@ namespace QFApp.Pages
 					markToks.Add((spBall / 10) + "头");                      // 头数
 					markToks.Add(spBall % 2 == 1 ? "单数" : "双数");         // 单双
 					markToks.Add(spBall >= 25 ? "大数" : "小数");            // 大小
+					// 合数类（杀一合/合数/杀一合…）：特码各位相加的合数（如 20 → 合数 2 → 02 / 2合 / 02合）
+					string kindAll = ((e.Type ?? "") + " " + (_kind ?? ""));
+					if (kindAll.Contains("合"))
+					{
+						int hs = (spBall / 10) + (spBall % 10);
+						markToks.Add(hs.ToString("00") + "合");
+						markToks.Add(hs + "合");
+						markToks.Add(hs.ToString("00"));
+						if (hs >= 10) markToks.Add(hs.ToString());
+					}
 				}
 			}
 			catch { }

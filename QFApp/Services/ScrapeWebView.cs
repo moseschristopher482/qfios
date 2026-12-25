@@ -39,6 +39,8 @@ public static class ScrapeWebView
 	public static async Task<string> FetchHtmlAsync(string url, TimeSpan timeout)
 	{
 		if (string.IsNullOrWhiteSpace(url)) return null;
+		// 没有 MAUI 应用上下文（例如命令行测试/桌面）时不要等主线程，直接退回普通请求
+		try { if (Microsoft.Maui.Controls.Application.Current == null) return null; } catch { return null; }
 		TaskCompletionSource<string> tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
 		WebView wv = null;
 		ContentPage page = null;

@@ -233,6 +233,20 @@ public sealed class ScrapeRule
 				StatsTitle = "刘半仙爆稳36码：每期 36 个号码（3 行×12 个）",
 				Encoding = "自动"
 			},
+			// 用户给的 bsbs 百顺网【高手帖】36码必中：359期: 『36码必中』 开:？？准 下面 3 行 × 12 个号码（期号单独一行，靠 lastPeriod 续上）
+			new ScrapeRule
+			{
+				Id = "bsbs-36ma",
+				Name = "36码必中（bsbs 百顺网）",
+				Kind = "36码",
+				Url = "https://b.bsbs.vip/gsb.aspx?id=amtxc073",
+				ItemPattern = @"(?<value>\d{2}(?:[\s.．·,，]*\d{2}){11})",
+				Marker = "36码",
+				SourceName = "bsbs 百顺网 36码必中",
+				StatsTitle = "百顺网 高手帖 36码必中：每期 36 个号码（3 行×12 个）",
+				Encoding = "自动",
+				RetryCount = 2
+			},
 			// 用户给的 99818 金虎堂【捍卫强者】七尾中特：359期七尾：2731098 开:？00 对
 			// 7 个尾数可能连写、被 span 高亮拆开或带空格；ParsePage 对七尾有宽松兜底（跨 span/空格/连写都认 7 个不同尾数）
 			new ScrapeRule
