@@ -2019,6 +2019,7 @@ public static class SourceStatsFormat
 			bool codeList = !string.IsNullOrEmpty(r.Kind) && r.Kind.Contains("码") && !r.Kind.Contains("杀");
 			// 合数类（杀一合/合数/杀二合…）：没出现的合数也要列在 〖00次〗 里；值统一成「NN合」（03合/04/08 都按合数算）
 			bool heKind = !string.IsNullOrEmpty(r.Kind) && r.Kind.Contains("合") && !r.Kind.Contains("半波") && !r.Kind.Contains("尾") && !r.Kind.Contains("单双");
+			List<string> heIgnored = new List<string>();
 			Dictionary<string, int> vc = new Dictionary<string, int>(StringComparer.Ordinal);
 			int pieceCount = 0;
 			foreach (StatRow row in rows)
@@ -2043,6 +2044,13 @@ public static class SourceStatsFormat
 					{
 						string k2 = NormalizeHeVal(raw);
 						if (k2.Length == 0) continue;
+						if (!Regex.IsMatch(k2, @"^\d{1,2}合$"))
+						{
+							// 合数统计里混进的非合数（如生肖「羊」）不参与计数，但记下来源方便核对
+							string tag = k2 + "（来自：" + (row.Source ?? "").Trim() + "）";
+							if (!heIgnored.Contains(tag)) heIgnored.Add(tag);
+							continue;
+						}
 						if (!vc.ContainsKey(k2)) vc[k2] = 0;
 						vc[k2]++;
 						pieceCount++;
@@ -2073,7 +2081,7 @@ public static class SourceStatsFormat
 					if (!vc.ContainsKey(hk)) vc[hk] = 0;
 				}
 			}
-			lines.Add((codeList ? "取值 " + pieceCount + " 码" : "取值 " + total + " 条") + "，" + vc.Count(x => x.Value > 0) + " 种（0 次 " + vc.Count(x => x.Value == 0) + " 种）");
+			lines.Add((codeList ? "取值 " + pieceCount + " 码" : "取值 " + (heKind ? pieceCount : total) + " 条") + "，" + vc.Count(x => x.Value > 0) + " 种（0 次 " + vc.Count(x => x.Value == 0) + " 种）");
 			foreach (var g in vc.GroupBy(x => x.Value).OrderBy(g2 => g2.Key))
 			{
 				List<string> vs = SortStatValues(g.Select(x => x.Key).ToList());
