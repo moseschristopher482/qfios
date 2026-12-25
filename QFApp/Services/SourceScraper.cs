@@ -1449,6 +1449,22 @@ public static class SourceScraper
 			}
 		}
 
+		// ContentPattern 常因嵌套 div 截错（只截到标题）→ 一条都没抓到时，退回整页再解析一次
+		if (sr.Rows.Count == 0 && !string.IsNullOrEmpty(rule.ContentPattern))
+		{
+			List<StatFail> oldFails = new List<StatFail>(sr.Fails);
+			sr.Fails.Clear();
+			try
+			{
+				ScrapeRule bare = rule.Clone();
+				bare.ContentPattern = "";
+				ParsePage(bare, sr, html, url, sourceName, title);
+				if (sr.Rows.Count > 0) { sr.Error = ""; return; }
+			}
+			catch { }
+			if (sr.Fails.Count == 0) sr.Fails.AddRange(oldFails);
+		}
+
 		// 格式无关兜底：正则没抓到（或站点没有固定标记）时，按「期号分块 + 最长生肖/尾数串」再解析一次
 		if (sr.Rows.Count == 0 && (zodiacMode || tailMode))
 		{
@@ -1458,6 +1474,22 @@ public static class SourceScraper
 				sr.Rows.Add(fr);
 			}
 			if (sr.Rows.Count > 0) sr.MarkerSeen = true;
+		}
+
+		// 七尾：就算正则只抓到部分期，也用宽松解析把缺的期补齐（7 个不同尾数、跨 span/空格、连写都认）
+		if (tailMode && (rule.Kind ?? "").Contains("七尾") && sr.Rows.Count < 8)
+		{
+			try
+			{
+				foreach (StatRow fr in FormatFreeRows(text, sourceName, rowTitle, false, rule.Kind))
+				{
+					if (sr.Rows.Any(x => x.Source == fr.Source && x.Period == fr.Period)) continue;
+					sr.Rows.Add(fr);
+				}
+				if (sr.Rows.Count > 0) sr.MarkerSeen = true;
+				if (sr.Rows.Count > 0) sr.Error = "";
+			}
+			catch { }
 		}
 
 		// 一肖类收口：每期只留 1 个生肖；多候选时取带标记的，否则失败（不把整页 12 肖当结果）

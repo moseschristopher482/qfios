@@ -237,6 +237,8 @@ public sealed class ScrapeAgent
 		sb.AppendLine("8. 保存成功后立刻结束，回复简短结果：类型、来源名、抓到几期/几条、示例值。");
 		sb.AppendLine("9. **类型选错必须提示**：如果 test_rule 返回「类型可能选错了」（例如用户选 36码，但页面其实是杀一肖/合数/七尾），**不要改规则硬凑、不要保存**，立刻结束并告诉用户：页面实际是什么类型、建议重新选择哪个类型。");
 		sb.AppendLine("10. **页面里的「禁」就是「杀」**：稳禁一合 = 杀一合、禁一肖 = 杀一肖、禁一尾 = 杀一尾、禁半波 = 杀半波；类型名照常用「杀一合/杀一肖」，写正则时用 (?:杀|禁) 兼顾两种写法（例如 禁[：:]\\s*【(?<value>\\d{2}合)】）。");
+		sb.AppendLine("11. **正文截取（ContentPattern）截错是最常见的 0 条原因**：页面常有嵌套 <div>（<div class=\"detail\"><div class=\"big-tit\">…</div>…），写 <div class=\"detail\">([\\s\\S]*?)</div> 会在第一个内层 </div> 就截断（只剩标题）。遇到 0 条先**去掉 ContentPattern** 再 test_rule；确实要截就截到不含嵌套的容器/标题后。");
+		sb.AppendLine("12. **七尾**：页面常见写法「359期七尾：2731098 开:？00 对」「358期七尾：439620 1 开:猴11 对」——7 个尾数可能连写，也可能被 <span>/空格拆成几段。value 要抓整段到「开」前，用 `[\\d\\s]+?`，例如 `(?<period>\\d{3})期七尾[：:]\\s*(?<value>[\\d\\s]+?)\\s*开`；**不要用 \\d{7}**（被 span 拆开就只剩 6 位）。");
 		return sb.ToString();
 	}
 
@@ -496,7 +498,18 @@ public sealed class ScrapeAgent
 			if (!string.IsNullOrEmpty(sr.Error) || rows.Count == 0)
 			{
 				string why = string.IsNullOrEmpty(sr.Error) ? "一条都没抓到（正则没匹配到，或正文截取/换行不对）" : sr.Error;
-				return (false, "❌ 测试失败：" + why + "\n" + head + "\n" + sb.ToString(), "");
+				StringBuilder fs = new StringBuilder();
+				try
+				{
+					if (sr.Fails != null && sr.Fails.Count > 0)
+					{
+						fs.AppendLine("失败原因（前 " + Math.Min(5, sr.Fails.Count) + " 条）：");
+						foreach (StatFail f in sr.Fails.Take(5)) fs.AppendLine("  " + f.Period + "期：" + f.Reason);
+					}
+				}
+				catch { }
+				string hint = rows.Count == 0 ? "\n提示：先去掉 ContentPattern 再试（嵌套 div 会截断正文）；七尾/生肖可改用宽松匹配（如 (?<value>[\\d\\s]+?)\\s*开）。" : "";
+				return (false, "❌ 测试失败：" + why + "\n" + head + "\n" + fs.ToString() + sb.ToString() + hint, "");
 			}
 			// 值里完全没有数字时提醒（用户要号码时）
 			bool wantNumbers = want != null && (want.Contains("码") || want.Contains("号"));
