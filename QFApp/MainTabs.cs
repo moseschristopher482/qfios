@@ -23,6 +23,8 @@ public class MainTabs : TabbedPage
 
 		Children.Add(Nav(new HomePage(), "AI数据大师", "🏠"));
 		Children.Add(Nav(new FilesPage(), "文件", "📁"));
+		// 用户要求：加回浏览器页签（内置 WKWebView；带「抓取当前页」和「用 Alook 打开」）
+		Children.Add(Nav(new AlookBrowserPage(), "浏览器", "🌐"));
 		NavigationPage aiNav = Nav(new AiPage(), "AI", "🤖");
 		try { aiNav.IconImageSource = ImageSource.FromFile("ai_alien.png"); } catch { }
 		Children.Add(aiNav);

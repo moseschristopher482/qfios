@@ -1,0 +1,274 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Maui;
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Shapes;
+using Microsoft.Maui.Graphics;
+using Microsoft.Maui.Storage;
+using QFApp.Services;
+
+namespace QFApp.Pages;
+
+/// <summary>
+/// 内置浏览器（WKWebView）+ 「抓取当前页」：
+///   逛到要抓的页面 → 点「📥 抓取当前页」→ 弹出选择类型（现有类型或新建）→
+///   AI 拿当前页 HTML（含登录后的 Cookie）自动配规则、真测试、自动保存到该类型。
+///   需要 Alook 的登录/下载等能力时，可点「用 Alook 打开」跳过去；iOS 不允许把 Alook 整个嵌进本 App。
+/// </summary>
+public sealed class AlookBrowserPage : ContentPage
+{
+	private static readonly Color Bg = Color.FromArgb("#F3F5F7");
+	private static readonly Color TitleColor = Color.FromArgb("#1F2A36");
+	private static readonly Color SubColor = Color.FromArgb("#8A97A5");
+
+	private readonly Entry _url = new Entry { Placeholder = "输入网址（https://…）", FontSize = 12, ClearButtonVisibility = ClearButtonVisibility.WhileEditing };
+	private readonly WebView _web = new WebView { HorizontalOptions = LayoutOptions.Fill, VerticalOptions = LayoutOptions.Fill };
+	private readonly Label _status = new Label { Text = "打开要抓的页面，再点「📥 抓取当前页」→ 选类型，AI 会自动配规则并保存。", FontSize = 11, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap };
+	private readonly Button _grabBtn;
+	private string _currentUrl = "";
+	private bool _started;
+
+	public AlookBrowserPage()
+	{
+		Title = "浏览器";
+		BackgroundColor = Bg;
+
+		Grid root = new Grid { RowSpacing = 6, Padding = new Thickness(10, 8, 10, 8) };
+		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 标题
+		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 网址
+		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 工具
+		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 状态
+		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });   // 网页
+
+		Grid head = new Grid { ColumnSpacing = 8 };
+		head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		head.Add(new Label { Text = "🌐 浏览器", FontSize = 18, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
+		Button alook = new Button { Text = "用 Alook 打开", FontSize = 11, HeightRequest = 32, CornerRadius = 8, Padding = new Thickness(10, 0), BackgroundColor = Color.FromArgb("#E7F7EE"), TextColor = Color.FromArgb("#1F7A45") };
+		alook.Clicked += async delegate
+		{
+			try
+			{
+				string u = (_currentUrl ?? "").Trim();
+				if (u.Length == 0) u = (_url.Text ?? "").Trim();
+				if (u.Length == 0) { ShowStatus("先输入/打开一个网址。", true); return; }
+				bool ok = await Alook.OpenAsync(u);
+				ShowStatus(ok ? "✓ 已用 Alook 打开（Alook 是独立 App；抓取当前页请在本页操作）" : "打不开 Alook（检查是否安装）", !ok);
+			}
+			catch (Exception ex) { ShowStatus("打开 Alook 失败：" + ex.Message, true); }
+		};
+		head.Add(alook, 1, 0);
+		root.Add(head, 0, 0);
+
+		Grid urlRow = new Grid { ColumnSpacing = 6 };
+		urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		urlRow.Add(_url, 0, 0);
+		Button go = new Button { Text = "前往", FontSize = 12, HeightRequest = 36, CornerRadius = 8, Padding = new Thickness(12, 0), BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White };
+		go.Clicked += delegate { Navigate(_url.Text); };
+		_url.Completed += delegate { Navigate(_url.Text); };
+		urlRow.Add(go, 1, 0);
+		root.Add(urlRow, 0, 1);
+
+		Grid tools = new Grid { ColumnSpacing = 6 };
+		tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		Button back = SmallBtn("◀"); back.Clicked += delegate { try { if (_web.CanGoBack) _web.GoBack(); } catch { } };
+		Button fwd = SmallBtn("▶"); fwd.Clicked += delegate { try { if (_web.CanGoForward) _web.GoForward(); } catch { } };
+		Button reload = SmallBtn("⟳"); reload.Clicked += delegate { try { _web.Reload(); } catch { } };
+		tools.Add(back, 0, 0); tools.Add(fwd, 1, 0); tools.Add(reload, 2, 0);
+		_grabBtn = new Button { Text = "📥 抓取当前页", FontSize = 12.5, HeightRequest = 36, CornerRadius = 8, Padding = new Thickness(10, 0), BackgroundColor = Color.FromArgb("#1F7A45"), TextColor = Colors.White, HorizontalOptions = LayoutOptions.End };
+		_grabBtn.Clicked += async delegate { await GrabCurrentPageAsync(); };
+		tools.Add(_grabBtn, 3, 0);
+		root.Add(tools, 0, 2);
+
+		root.Add(_status, 0, 3);
+		Border webBox = new Border
+		{
+			BackgroundColor = Colors.White,
+			Stroke = Color.FromArgb("#E3E8EF"),
+			StrokeThickness = 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 10 },
+			Padding = 0,
+			Content = _web
+		};
+		root.Add(webBox, 0, 4);
+		Content = root;
+
+		_web.Navigating += delegate (object s, WebNavigatingEventArgs e)
+		{
+			try { if (!string.IsNullOrEmpty(e.Url) && e.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) { _url.Text = e.Url; } } catch { }
+		};
+		_web.Navigated += delegate (object s, WebNavigatedEventArgs e)
+		{
+			try
+			{
+				if (!string.IsNullOrEmpty(e.Url) && e.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+				{
+					_currentUrl = e.Url;
+					_url.Text = e.Url;
+					Preferences.Set("browser_last_url", e.Url);
+					ShowStatus("已打开：" + Shorten(e.Url, 80) + "；点「📥 抓取当前页」选类型即可。", false);
+				}
+			}
+			catch { }
+		};
+	}
+
+	protected override void OnAppearing()
+	{
+		base.OnAppearing();
+		try
+		{
+			if (_started) return;
+			_started = true;
+			string last = Preferences.Get("browser_last_url", "") ?? "";
+			if (last.Length > 0) Navigate(last);
+		}
+		catch { }
+	}
+
+	private static Button SmallBtn(string text)
+	{
+		return new Button { Text = text, FontSize = 13, HeightRequest = 36, WidthRequest = 38, CornerRadius = 8, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor };
+	}
+
+	private void ShowStatus(string text, bool failed)
+	{
+		try
+		{
+			_status.Text = text ?? "";
+			_status.TextColor = failed ? Color.FromArgb("#FF3B30") : (text != null && text.StartsWith("✓") || text != null && text.StartsWith("✅") ? Color.FromArgb("#34C759") : Color.FromArgb("#2F6BFF"));
+		}
+		catch { }
+	}
+
+	private void Navigate(string raw)
+	{
+		try
+		{
+			string u = (raw ?? "").Trim();
+			if (u.Length == 0) { ShowStatus("先输入网址。", true); return; }
+			if (!u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !u.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+				u = "https://" + u;
+			_currentUrl = u;
+			_url.Text = u;
+			Preferences.Set("browser_last_url", u);
+			ShowStatus("正在打开…", false);
+			_web.Source = new UrlWebViewSource { Url = u };
+		}
+		catch (Exception ex) { ShowStatus("打开失败：" + ex.Message, true); }
+	}
+
+	private static string Shorten(string s, int max)
+	{
+		s = s ?? "";
+		return s.Length <= max ? s : s.Substring(0, max) + "…";
+	}
+
+	/// <summary>按用户选/建的类型，拼一句「要抓什么」给 AI 代理。</summary>
+	private static string WantForKind(string kind, string url)
+	{
+		string k = kind ?? "";
+		if (k.Contains("36码") || k.Contains("三十六码") || k.Contains("36个"))
+			return "抓这个页面每期的 36 个具体号码（是具体号码，不是期号，也不是抓 36 期）";
+		if (k.Contains("七尾") || k.Contains("尾"))
+			return "抓这个页面每期的尾数（" + k + "，具体尾数，不是期号）";
+		if (k.Contains("肖"))
+			return "抓这个页面每期「" + k + "」的具体生肖（不是期号）";
+		return "抓这个页面每期「" + k + "」的具体号码/内容（不是期号）";
+	}
+
+	private async Task GrabCurrentPageAsync()
+	{
+		try
+		{
+			string url = (_currentUrl ?? "").Trim();
+			if (url.Length == 0) url = (_url.Text ?? "").Trim();
+			if (url.Length == 0 || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+			{
+				ShowStatus("先在浏览器里打开要抓的页面（网址要 http/https）。", true);
+				return;
+			}
+			if (ScrapeRuleAi.ApiKey.Length == 0)
+			{
+				ShowStatus("还没有填 DeepSeek API Key：先到「AI」页面填好，再回来点抓取当前页。", true);
+				await DisplayAlert("还没配 Key", "抓取当前页要用 AI 配规则：请先到「AI」页面填写 DeepSeek API Key（抓取页/浏览器共用同一个 Key）。", "好");
+				return;
+			}
+
+			// 1) 弹出选择类型：现有类型 + 新建类型
+			List<string> opts = new List<string>();
+			try
+			{
+				foreach (var info in ScrapeRuleStore.Infos())
+				{
+					if (info == null || info.Rule == null) continue;
+					string k = (info.Rule.Kind ?? "").Trim();
+					if (k.Length > 0 && !opts.Contains(k)) opts.Add(k);
+				}
+			}
+			catch { }
+			opts.Add("＋ 新建类型…");
+			string pick = await DisplayActionSheet("抓取当前页 → 存到哪个类型？", "取消", null, opts.ToArray());
+			if (string.IsNullOrEmpty(pick) || pick == "取消") return;
+			string kind = pick;
+			if (pick.StartsWith("＋ 新建类型", StringComparison.Ordinal))
+			{
+				kind = await DisplayPromptAsync("新建类型", "类型名称（如 36码 / 七尾 / 一肖 / 平特一肖）", "开始抓取", "取消", "", -1, Keyboard.Text);
+				kind = (kind ?? "").Trim();
+				if (kind.Length == 0) return;
+			}
+
+			// 2) 取当前页 HTML + Cookie（用浏览器已渲染、已登录的页面，AI 不用再猜）
+			string html = "";
+			try { html = await _web.EvaluateJavaScriptAsync("document.documentElement.outerHTML") ?? ""; } catch { }
+			if (html == "null") html = "";
+			string cookies = "";
+			try { cookies = await _web.EvaluateJavaScriptAsync("document.cookie") ?? ""; } catch { }
+			if (cookies == "null") cookies = "";
+			if (html.Length > 220000) html = html.Substring(0, 220000);
+
+			// 3) 这个网址如果已经有抓取源 → 直接替换它的规则；否则新建
+			string replaceKey = "";
+			try
+			{
+				var exist = ScrapeAgent.FindSourceInfo(url);
+				if (exist != null && exist.Rule != null) replaceKey = exist.Rule.Id;
+			}
+			catch { }
+
+			_grabBtn.IsEnabled = false;
+			ShowStatus("AI 正在看当前页 → 写规则 → 真测试 → 测通自动保存…（最长约 1-2 分钟）", false);
+			Progress<string> prog = new Progress<string>(delegate (string s) { try { ShowStatus(s ?? "", false); } catch { } });
+			ScrapeAgent agent = new ScrapeAgent();
+			string want = WantForKind(kind, url);
+			ScrapeAgent.AgentResult ar = await agent.RunAsync(url, want, kind, replaceKey, "", prog, CancellationToken.None, html, cookies, "");
+			if (ar != null && ar.Ok && ar.Saved)
+			{
+				ShowStatus("✅ " + ar.Summary, false);
+				string k2 = ar.Rule != null ? ar.Rule.Kind : kind;
+				await DisplayAlert("抓取成功", (ar.Summary ?? "") + "\n\n已保存为抓取源：到「在线抓取统计」切到「" + k2 + "」就能抓这一页了。", "好");
+			}
+			else
+			{
+				string err = ar != null && !string.IsNullOrEmpty(ar.Error) ? ar.Error : "AI 没配成功";
+				ShowStatus("❌ " + err, true);
+				await DisplayAlert("还没成功", err + "\n\n可以刷新页面后重试，或到「抓取源」里点「🤖 让 AI 帮我配」重点跟它说哪里不对（如：要抓36码具体号码，不是期号）。", "好");
+			}
+		}
+		catch (Exception ex)
+		{
+			ShowStatus("❌ 抓取当前页出错：" + ex.GetType().Name + "：" + ex.Message, true);
+		}
+		finally
+		{
+			try { _grabBtn.IsEnabled = true; } catch { }
+		}
+	}
+}

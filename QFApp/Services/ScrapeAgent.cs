@@ -46,6 +46,9 @@ public sealed class ScrapeAgent
 	private string _replaceKey = "";
 	private string _html = "";
 	private string _lastFailure = "";
+	private string _presetHtml = "";
+	private string _presetCookies = "";
+	private string _presetHeaders = "";
 
 	public void Reset()
 	{
@@ -56,7 +59,8 @@ public sealed class ScrapeAgent
 
 	/// <summary>跑一轮（或带反馈继续一轮）：看网页→测试→改→保存。成功后返回 Saved=true。</summary>
 	public async Task<AgentResult> RunAsync(string url, string want, string kindHint, string replaceKey,
-		string feedback, IProgress<string> progress, CancellationToken ct)
+		string feedback, IProgress<string> progress, CancellationToken ct,
+		string presetHtml = null, string presetCookies = null, string presetHeaders = null)
 	{
 		AgentResult res = new AgentResult();
 		try
@@ -70,6 +74,10 @@ public sealed class ScrapeAgent
 			_want = (want ?? "").Trim();
 			_kindHint = (kindHint ?? "").Trim();
 			_replaceKey = (replaceKey ?? "").Trim();
+			_presetHtml = (presetHtml ?? "").Trim();
+			_presetCookies = (presetCookies ?? "").Trim();
+			_presetHeaders = (presetHeaders ?? "").Trim();
+			if (_presetHtml.Length > 200) _html = _presetHtml;
 			if (_url.Length == 0) { res.Error = "网址为空。"; return res; }
 			if (_want.Length == 0) _want = "页面里每期的具体号码/内容（按页面上的一期一条来抓）";
 
@@ -80,6 +88,8 @@ public sealed class ScrapeAgent
 				u.AppendLine("【网址】" + _url);
 				u.AppendLine("【用户要抓什么】" + _want);
 				if (_kindHint.Length > 0) u.AppendLine("【类型提示】" + _kindHint);
+				if (_presetHtml.Length > 200) u.AppendLine("【当前浏览器页面 HTML】已由 App 浏览器读到（" + _presetHtml.Length + " 字符），get_html 会直接返回它，不用重新请求。");
+				if (_presetCookies.Length > 0) u.AppendLine("【当前浏览器 Cookie】" + TrimText(_presetCookies, 800) + "（test_rule / save_rule 会自动带上）");
 				try
 				{
 					ScrapeRuleStore.ScrapeRuleInfo target = null;
@@ -241,7 +251,9 @@ public sealed class ScrapeAgent
 							["name"] = new JsonObject { ["type"] = "string", ["description"] = "来源名，可留空" },
 							["listPattern"] = new JsonObject { ["type"] = "string", ["description"] = "列表正则（可选）" },
 							["contentPattern"] = new JsonObject { ["type"] = "string", ["description"] = "正文截取（可选，1 个括号分组）" },
-							["itemPattern"] = new JsonObject { ["type"] = "string", ["description"] = "正文正则（必填，命名组 value/period）" }
+							["itemPattern"] = new JsonObject { ["type"] = "string", ["description"] = "正文正则（必填，命名组 value/period）" },
+							["cookies"] = new JsonObject { ["type"] = "string", ["description"] = "Cookie（可选；浏览器抓取当前页时会自动带上）" },
+							["headers"] = new JsonObject { ["type"] = "string", ["description"] = "请求头（可选）" }
 						},
 						["required"] = new JsonArray { "itemPattern" }
 					}
@@ -300,6 +312,10 @@ public sealed class ScrapeAgent
 			string kind = ScrapeRuleAi.NormalizeKind(ArgStr(a, "kind", _kindHint), _want);
 			string nm = ArgStr(a, "name", "");
 			ScrapeRule r = BuildRule(kind, nm, ArgStr(a, "itemPattern", ""), ArgStr(a, "contentPattern", ""), ArgStr(a, "listPattern", ""), _url);
+			string tck = ArgStr(a, "cookies", _presetCookies);
+			string thd = ArgStr(a, "headers", _presetHeaders);
+			if (tck.Length > 0) r.Cookies = tck;
+			if (thd.Length > 0) r.Headers = thd;
 			var t = await TestCandidateAsync(r, _url, _want, ct);
 			oc.Text = t.report;
 			_lastFailure = t.pass ? "" : t.report;
@@ -328,8 +344,8 @@ public sealed class ScrapeAgent
 			r.ItemPattern = ArgStr(a, "itemPattern", target != null ? target.Rule.ItemPattern : "");
 			r.ContentPattern = ArgStr(a, "contentPattern", target != null ? target.Rule.ContentPattern : "");
 			r.ListPattern = ArgStr(a, "listPattern", target != null ? target.Rule.ListPattern : "");
-			string hd = ArgStr(a, "headers", target != null ? target.Rule.Headers : "");
-			string ck = ArgStr(a, "cookies", target != null ? target.Rule.Cookies : "");
+			string hd = ArgStr(a, "headers", target != null && !string.IsNullOrEmpty(target.Rule.Headers) ? target.Rule.Headers : _presetHeaders);
+			string ck = ArgStr(a, "cookies", target != null && !string.IsNullOrEmpty(target.Rule.Cookies) ? target.Rule.Cookies : _presetCookies);
 			string mk = ArgStr(a, "marker", target != null ? target.Rule.Marker : "");
 			if (hd.Length > 0) r.Headers = hd;
 			if (ck.Length > 0) r.Cookies = ck;
