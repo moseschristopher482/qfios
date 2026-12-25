@@ -1437,7 +1437,8 @@ namespace QFApp.Pages
 					}
 				}
 				bool aux = IsAux(bodyLine);      // 校验/人数这类辅助行：小字灰字，不占主角
-				bool isStatLine = Regex.IsMatch(bodyLine ?? "", @"^\s*[〖【\[]?\s*\d+\s*次\s*[〗】\]]?\s*[:：]");
+				// 兼容两种统计行：有冒号（〖3次〗:2尾）和没冒号（〖05次〗 39 (共1码)，36码/新建类型走这种）——都要显示「不统计」按钮
+				bool isStatLine = Regex.IsMatch(bodyLine ?? "", @"^\s*[〖【\[]?\s*\d+\s*次\s*[〗】\]]?\s*[:：]?");
 				string shownText = (excluded ? "（不统计）" : "") + shown;
 				if (isStatLine)
 				{
