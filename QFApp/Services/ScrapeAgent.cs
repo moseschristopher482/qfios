@@ -461,54 +461,6 @@ public sealed class ScrapeAgent
 		}
 	}
 
-	/// <summary>页面标题/正文最前面像是什么类型（36码/杀一肖/杀一合/合数/七尾/一肖…）；拿不准返回空。</summary>
-	private static string DetectPageKind(string html)
-	{
-		try
-		{
-			if (string.IsNullOrEmpty(html)) return "";
-			string txt = Regex.Replace(html, @"<script[\s\S]*?</script>", " ", RegexOptions.IgnoreCase);
-			txt = Regex.Replace(txt, @"<style[\s\S]*?</style>", " ", RegexOptions.IgnoreCase);
-			txt = Regex.Replace(txt, @"<[^>]+>", " ");
-			txt = Regex.Replace(txt, @"\s+", " ");
-			if (txt.Length > 2600) txt = txt.Substring(0, 2600);
-			// 「禁」=「杀」：稳禁一合 / 禁肖 / 禁一尾 等都按杀类识别
-			txt = txt.Replace("禁", "杀");
-			(string name, string[] keys)[] pats =
-			{
-				("36码", new[] { "36码", "爆稳36码", "三十六码" }),
-				("杀一肖", new[] { "杀一肖", "杀肖", "一肖杀", "无错杀肖" }),
-				("杀一合", new[] { "杀一合", "杀合" }),
-				("合数", new[] { "合数" }),
-				("平特一肖", new[] { "平特一肖" }),
-				("平特肖", new[] { "平特肖" }),
-				("一肖中特", new[] { "一肖中特", "①肖中特" }),
-				("二肖中特", new[] { "二肖中特", "②肖中特" }),
-				("七尾", new[] { "七尾", "七尾中特" }),
-				("三肖", new[] { "三肖" }),
-				("四肖", new[] { "四肖" }),
-				("五肖", new[] { "五肖" }),
-				("一肖", new[] { "一肖", "①肖" }),
-				("杀半波", new[] { "杀半波" }),
-				("杀一尾", new[] { "杀一尾" }),
-				("杀二尾", new[] { "杀二尾" })
-			};
-			int bestAt = int.MaxValue, bestLen = 0;
-			string best = "";
-			foreach (var pat in pats)
-			{
-				foreach (string k in pat.keys)
-				{
-					int at = txt.IndexOf(k, StringComparison.OrdinalIgnoreCase);
-					if (at < 0) continue;
-					if (at < bestAt || (at == bestAt && k.Length > bestLen)) { bestAt = at; bestLen = k.Length; best = pat.name; }
-				}
-			}
-			return best;
-		}
-		catch { return ""; }
-	}
-
 	private static string StripHtmlText(string html)
 	{
 		try
@@ -521,7 +473,67 @@ public sealed class ScrapeAgent
 		catch { return ""; }
 	}
 
-	/// <summary>所选类型（含 禁/杀 同义写法）是否真的出现在页面里；出现就说明用户没选错，别被导航/侧栏别的类型误判。</summary>
+	/// <summary>页面实际像是什么类型：优先看正文取值特征（【02合】/红单/02尾/生肖/36码），再看标题+开头关键词；避免侧栏/导航里的其他类型误报。拿不准返回空。</summary>
+	private static string DetectPageKind(string html)
+	{
+		try
+		{
+			if (string.IsNullOrEmpty(html)) return "";
+			string txt = StripHtmlText(html).Replace("禁", "杀");
+			string title = "";
+			try
+			{
+				Match tm = Regex.Match(html, @"<title[^>]*>([\s\S]*?)</title>", RegexOptions.IgnoreCase);
+				if (tm.Success) title = StripHtmlText(tm.Groups[1].Value);
+			}
+			catch { }
+
+			// 1) 正文取值特征（最可靠）
+			if (Regex.IsMatch(txt, @"【\s*\d{1,2}\s*合\s*】") || Regex.IsMatch(txt, @"(?<!\d)\d{1,2}\s*合(?!尾)")) return "杀一合";
+			if (Regex.IsMatch(txt, @"(红|蓝|绿)\s*(单|双)")) return "杀半波";
+			if (Regex.IsMatch(txt, @"(?<!\d)\d\s*尾")) return txt.Contains("七尾") ? "七尾" : "杀一尾";
+			if (txt.Contains("36码") || txt.Contains("三十六码")) return "36码";
+			if (Regex.IsMatch(txt, @"(杀|禁)[^\n]{0,24}[鼠牛虎兔龙蛇马羊猴鸡狗猪]")) return "杀一肖";
+			if (Regex.IsMatch(txt, @"(杀|禁)[^\n]{0,16}【?\s*\d{1,2}\s*尾")) return "杀一尾";
+
+			// 2) 标题 + 正文开头 800 字里的明确关键词（只看开头，避免侧栏/底部推荐干扰）
+			string head = (title + " " + (txt.Length > 800 ? txt.Substring(0, 800) : txt));
+			(string name, string[] keys)[] pats =
+			{
+				("36码", new[] { "36码", "爆稳36码", "三十六码" }),
+				("杀一合", new[] { "杀一合", "杀合" }),
+				("合数", new[] { "合数" }),
+				("杀一肖", new[] { "杀一肖", "杀肖", "无错杀肖" }),
+				("杀一尾", new[] { "杀一尾" }),
+				("杀二尾", new[] { "杀二尾" }),
+				("杀半波", new[] { "杀半波" }),
+				("平特一肖", new[] { "平特一肖" }),
+				("平特肖", new[] { "平特肖" }),
+				("一肖中特", new[] { "一肖中特", "①肖中特" }),
+				("二肖中特", new[] { "二肖中特", "②肖中特" }),
+				("七尾", new[] { "七尾" }),
+				("三肖", new[] { "三肖" }),
+				("四肖", new[] { "四肖" }),
+				("五肖", new[] { "五肖" }),
+				("一肖", new[] { "一肖", "①肖" })
+			};
+			int bestAt = int.MaxValue, bestLen = 0;
+			string best = "";
+			foreach (var pat in pats)
+			{
+				foreach (string k in pat.keys)
+				{
+					int at = head.IndexOf(k, StringComparison.OrdinalIgnoreCase);
+					if (at < 0) continue;
+					if (at < bestAt || (at == bestAt && k.Length > bestLen)) { bestAt = at; bestLen = k.Length; best = pat.name; }
+				}
+			}
+			return best;
+		}
+		catch { return ""; }
+	}
+
+	/// <summary>所选类型是否真的在页面正文里出现（要看到取值特征，不能只看导航/侧栏里的类型名，否则容易误判）。</summary>
 	private static bool ChosenKindAppearsInPage(string kind, string html)
 	{
 		try
@@ -529,16 +541,28 @@ public sealed class ScrapeAgent
 			string c = (kind ?? "").Trim().Replace("禁", "杀");
 			if (c.Length == 0 || string.IsNullOrEmpty(html)) return false;
 			string txt = StripHtmlText(html).Replace("禁", "杀");
-			if (c.Contains("36码") || c.Contains("三十六码")) return txt.Contains("36码") || txt.Contains("三十六码");
-			if (c.Contains("合")) return txt.Contains("杀一合") || txt.Contains("杀合") || txt.Contains("合数") || txt.Contains("一合");
-			if (c.Contains("一肖中特")) return txt.Contains("一肖中特") || txt.Contains("①肖中特");
-			if (c.Contains("二肖中特")) return txt.Contains("二肖中特") || txt.Contains("②肖中特");
-			if (c.Contains("平特")) return txt.Contains("平特一肖") || txt.Contains("平特肖");
-			if (c.Contains("杀") && c.Contains("肖")) return txt.Contains("杀一肖") || txt.Contains("杀肖") || txt.Contains("无错杀肖");
-			if (c.Contains("杀") && c.Contains("尾")) return txt.Contains("杀一尾") || txt.Contains("杀二尾") || txt.Contains("杀尾");
-			if (c.Contains("杀") && c.Contains("半波")) return txt.Contains("杀半波");
-			if (c == "一肖" || c == "①肖") return Regex.IsMatch(txt, @"(?<!杀)(?<!特)一肖(?!中特)");
-			if (c.Contains("七尾")) return txt.Contains("七尾") || txt.Contains("尾数");
+			bool hasZodiac = txt.IndexOfAny("鼠牛虎兔龙蛇马羊猴鸡狗猪".ToCharArray()) >= 0;
+			bool hasLongNumbers = Regex.IsMatch(txt, @"(?:\d{2}[\s,，.．·]*){20,}");
+			if (c.Contains("36码") || c.Contains("三十六码"))
+				return hasLongNumbers;   // 要真有一长串号码，不能只看导航里写了 36码
+			if (c.Contains("合"))
+				return Regex.IsMatch(txt, @"【\s*\d{1,2}\s*合\s*】") || Regex.IsMatch(txt, @"(?<!\d)\d{1,2}\s*合(?!尾)");
+			if (c.Contains("半波"))
+				return Regex.IsMatch(txt, @"(红|蓝|绿)\s*(单|双)");
+			if (c.Contains("杀") && c.Contains("尾"))
+				return Regex.IsMatch(txt, @"(?<!\d)\d\s*尾");
+			if (c.Contains("一肖中特"))
+				return txt.Contains("一肖中特") && hasZodiac;
+			if (c.Contains("二肖中特"))
+				return txt.Contains("二肖中特") && hasZodiac;
+			if (c.Contains("平特"))
+				return txt.Contains("平特") && hasZodiac;
+			if (c.Contains("杀") && c.Contains("肖"))
+				return hasZodiac && (txt.Contains("杀") || txt.Contains("禁"));
+			if (c == "一肖" || c == "①肖")
+				return hasZodiac && Regex.IsMatch(txt, @"(?<!杀)(?<!特)一肖(?!中特)");
+			if (c.Contains("七尾"))
+				return Regex.IsMatch(txt, @"(?<!\d)\d\s*尾") || (txt.Contains("七尾") && hasZodiac);
 			return txt.Contains(c);
 		}
 		catch { return false; }
