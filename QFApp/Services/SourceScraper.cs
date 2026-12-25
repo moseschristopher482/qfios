@@ -2017,6 +2017,8 @@ public static class SourceStatsFormat
 			// 万能取值：不假设是生肖/尾数，直接按 (?<value>) 抓到的文本分组计数
 			// 「36码 / 号码」这类一行是一串号码的：拆成单个号码再计数（否则 7 个来源只会算成 7 种）
 			bool codeList = !string.IsNullOrEmpty(r.Kind) && r.Kind.Contains("码") && !r.Kind.Contains("杀");
+			// 合数类（杀一合/合数/杀二合…）：没出现的合数也要列在 〖00次〗 里；值统一成「NN合」（03合/04/08 都按合数算）
+			bool heKind = !string.IsNullOrEmpty(r.Kind) && r.Kind.Contains("合") && !r.Kind.Contains("半波") && !r.Kind.Contains("尾") && !r.Kind.Contains("单双");
 			Dictionary<string, int> vc = new Dictionary<string, int>(StringComparer.Ordinal);
 			int pieceCount = 0;
 			foreach (StatRow row in rows)
@@ -2035,6 +2037,17 @@ public static class SourceStatsFormat
 						vc[t]++; pieceCount++;
 					}
 				}
+				else if (heKind)
+				{
+					foreach (string raw in v.Split(new[] { ' ', ',', '，', '、', '\t', '|', ';', '；' }, StringSplitOptions.RemoveEmptyEntries))
+					{
+						string k2 = NormalizeHeVal(raw);
+						if (k2.Length == 0) continue;
+						if (!vc.ContainsKey(k2)) vc[k2] = 0;
+						vc[k2]++;
+						pieceCount++;
+					}
+				}
 				else
 				{
 					if (!vc.ContainsKey(v)) vc[v] = 0;
@@ -2050,6 +2063,15 @@ public static class SourceStatsFormat
 			{
 				for (int i = 0; i <= 9; i++)
 					if (!vc.ContainsKey(i + "尾")) vc[i + "尾"] = 0;
+			}
+			if (heKind)
+			{
+				// 特码 01~49 的合数范围是 1~13（如 20→2合、49→13合）；没出现的合数补 0 次
+				for (int i = 1; i <= 13; i++)
+				{
+					string hk = i.ToString("00") + "合";
+					if (!vc.ContainsKey(hk)) vc[hk] = 0;
+				}
 			}
 			lines.Add((codeList ? "取值 " + pieceCount + " 码" : "取值 " + total + " 条") + "，" + vc.Count(x => x.Value > 0) + " 种（0 次 " + vc.Count(x => x.Value == 0) + " 种）");
 			foreach (var g in vc.GroupBy(x => x.Value).OrderBy(g2 => g2.Key))
@@ -2110,6 +2132,24 @@ public static class SourceStatsFormat
 	}
 
 	/// <summary>统计值排序：纯数字按数值大小（01,02,03…），其它按字符串。</summary>
+	/// <summary>合数取值归一：03合/03/3合 → 03合；非合数（如 羊）原样保留。</summary>
+	private static string NormalizeHeVal(string raw)
+	{
+		try
+		{
+			string t = (raw ?? "").Trim().Trim('【', '】', '(', ')', '（', '）', '[', ']');
+			if (t.Length == 0) return "";
+			Match m = Regex.Match(t, @"\d{1,2}");
+			if (m.Success)
+			{
+				int n;
+				if (int.TryParse(m.Value, out n) && n >= 0 && n <= 18) return (n < 10 ? "0" + n : n.ToString()) + "合";
+			}
+			return t;
+		}
+		catch { return (raw ?? "").Trim(); }
+	}
+
 	private static List<string> SortStatValues(List<string> vs)
 	{
 		int n;
