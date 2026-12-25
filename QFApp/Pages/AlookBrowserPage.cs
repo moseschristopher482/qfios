@@ -26,7 +26,7 @@ public sealed class AlookBrowserPage : ContentPage
 
 	private readonly Entry _url = new Entry { Placeholder = "输入网址（https://…）", FontSize = 12, ClearButtonVisibility = ClearButtonVisibility.WhileEditing };
 	private readonly WebView _web = new WebView { HorizontalOptions = LayoutOptions.Fill, VerticalOptions = LayoutOptions.Fill };
-	private readonly Label _status = new Label { Text = "打开要抓的页面，再点「📥 抓取当前页」→ 选类型，AI 会自动配规则并保存。", FontSize = 11, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap };
+	private readonly Label _status = new Label { Text = "打开页面 → 点「📥 抓取当前页」→ 选类型，AI 自动配规则并保存。", FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Button _grabBtn;
 	private string _currentUrl = "";
 	private bool _started;
@@ -38,44 +38,28 @@ public sealed class AlookBrowserPage : ContentPage
 		Title = "浏览器";
 		BackgroundColor = Bg;
 
-		Grid root = new Grid { RowSpacing = 6, Padding = new Thickness(10, 8, 10, 8) };
-		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 标题
+		// 紧凑布局：不单独占一行标题；网址行 + 工具行 + 状态行 + 网页
+		Grid root = new Grid { RowSpacing = 3, Padding = new Thickness(8, 4, 8, 4) };
 		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 网址
 		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 工具
 		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 状态
 		root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });   // 网页
 
-		Grid head = new Grid { ColumnSpacing = 8 };
-		head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		head.Add(new Label { Text = "🌐 浏览器", FontSize = 18, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
-		Button alook = new Button { Text = "用 Alook 打开", FontSize = 11, HeightRequest = 32, CornerRadius = 8, Padding = new Thickness(10, 0), BackgroundColor = Color.FromArgb("#E7F7EE"), TextColor = Color.FromArgb("#1F7A45") };
-		alook.Clicked += async delegate
-		{
-			try
-			{
-				string u = (_currentUrl ?? "").Trim();
-				if (u.Length == 0) u = (_url.Text ?? "").Trim();
-				if (u.Length == 0) { ShowStatus("先输入/打开一个网址。", true); return; }
-				bool ok = await Alook.OpenAsync(u);
-				ShowStatus(ok ? "✓ 已用 Alook 打开（Alook 是独立 App；抓取当前页请在本页操作）" : "打不开 Alook（检查是否安装）", !ok);
-			}
-			catch (Exception ex) { ShowStatus("打开 Alook 失败：" + ex.Message, true); }
-		};
-		head.Add(alook, 1, 0);
-		root.Add(head, 0, 0);
-
-		Grid urlRow = new Grid { ColumnSpacing = 6 };
+		Grid urlRow = new Grid { ColumnSpacing = 4 };
 		urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		_url.FontSize = 12;
+		_url.HeightRequest = 34;
+		_url.Margin = new Thickness(0);
 		urlRow.Add(_url, 0, 0);
-		Button go = new Button { Text = "前往", FontSize = 12, HeightRequest = 36, CornerRadius = 8, Padding = new Thickness(12, 0), BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White };
+		Button go = new Button { Text = "前往", FontSize = 11.5, HeightRequest = 32, WidthRequest = 46, CornerRadius = 7, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White };
 		go.Clicked += delegate { Navigate(_url.Text); };
 		_url.Completed += delegate { Navigate(_url.Text); };
 		urlRow.Add(go, 1, 0);
-		root.Add(urlRow, 0, 1);
+		root.Add(urlRow, 0, 0);
 
-		Grid tools = new Grid { ColumnSpacing = 6 };
+		Grid tools = new Grid { ColumnSpacing = 4 };
+		tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -84,22 +68,38 @@ public sealed class AlookBrowserPage : ContentPage
 		Button fwd = SmallBtn("▶"); fwd.Clicked += delegate { try { if (_web.CanGoForward) _web.GoForward(); } catch { } };
 		Button reload = SmallBtn("⟳"); reload.Clicked += delegate { try { _web.Reload(); } catch { } };
 		tools.Add(back, 0, 0); tools.Add(fwd, 1, 0); tools.Add(reload, 2, 0);
-		_grabBtn = new Button { Text = "📥 抓取当前页", FontSize = 12.5, HeightRequest = 36, CornerRadius = 8, Padding = new Thickness(10, 0), BackgroundColor = Color.FromArgb("#1F7A45"), TextColor = Colors.White, HorizontalOptions = LayoutOptions.End };
+		Button alook = new Button { Text = "Alook 打开", FontSize = 10.5, HeightRequest = 30, CornerRadius = 7, Padding = new Thickness(7, 0), BackgroundColor = Color.FromArgb("#E7F7EE"), TextColor = Color.FromArgb("#1F7A45") };
+		alook.Clicked += async delegate
+		{
+			try
+			{
+				string u = (_currentUrl ?? "").Trim();
+				if (u.Length == 0) u = (_url.Text ?? "").Trim();
+				if (u.Length == 0) { ShowStatus("先输入/打开一个网址。", true); return; }
+				bool ok = await Alook.OpenAsync(u);
+				ShowStatus(ok ? "✓ 已用 Alook 打开（抓取请在本页操作）" : "打不开 Alook（检查是否安装）", !ok);
+			}
+			catch (Exception ex) { ShowStatus("打开 Alook 失败：" + ex.Message, true); }
+		};
+		tools.Add(alook, 3, 0);
+		_grabBtn = new Button { Text = "📥 抓取当前页", FontSize = 12, HeightRequest = 32, CornerRadius = 7, Padding = new Thickness(8, 0), BackgroundColor = Color.FromArgb("#1F7A45"), TextColor = Colors.White, HorizontalOptions = LayoutOptions.End };
 		_grabBtn.Clicked += async delegate { await GrabCurrentPageAsync(); };
-		tools.Add(_grabBtn, 3, 0);
-		root.Add(tools, 0, 2);
+		tools.Add(_grabBtn, 4, 0);
+		root.Add(tools, 0, 1);
 
-		root.Add(_status, 0, 3);
+		_status.FontSize = 10;
+		_status.Margin = new Thickness(0);
+		root.Add(_status, 0, 2);
 		Border webBox = new Border
 		{
 			BackgroundColor = Colors.White,
 			Stroke = Color.FromArgb("#E3E8EF"),
 			StrokeThickness = 1,
-			StrokeShape = new RoundRectangle { CornerRadius = 10 },
+			StrokeShape = new RoundRectangle { CornerRadius = 8 },
 			Padding = 0,
 			Content = _web
 		};
-		root.Add(webBox, 0, 4);
+		root.Add(webBox, 0, 3);
 		_root = root;
 		Content = root;
 
@@ -116,7 +116,7 @@ public sealed class AlookBrowserPage : ContentPage
 					_currentUrl = e.Url;
 					_url.Text = e.Url;
 					Preferences.Set("browser_last_url", e.Url);
-					ShowStatus("已打开：" + Shorten(e.Url, 80) + "；点「📥 抓取当前页」选类型即可。", false);
+					ShowStatus("已打开，点「📥 抓取当前页」选类型即可。", false);
 				}
 			}
 			catch { }
@@ -138,7 +138,7 @@ public sealed class AlookBrowserPage : ContentPage
 
 	private static Button SmallBtn(string text)
 	{
-		return new Button { Text = text, FontSize = 13, HeightRequest = 36, WidthRequest = 38, CornerRadius = 8, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor };
+		return new Button { Text = text, FontSize = 12, HeightRequest = 30, WidthRequest = 32, CornerRadius = 7, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor };
 	}
 
 	private void ShowStatus(string text, bool failed)
@@ -218,15 +218,15 @@ public sealed class AlookBrowserPage : ContentPage
 			BackgroundColor = Colors.White,
 			StrokeThickness = 0,
 			StrokeShape = new RoundRectangle { CornerRadius = 16 },
-			Padding = new Thickness(14, 12, 14, 10),
-			WidthRequest = 320,
+			Padding = new Thickness(10, 8, 10, 8),
+			WidthRequest = 300,
 			HorizontalOptions = LayoutOptions.Center,
 			VerticalOptions = LayoutOptions.Center
 		};
-		VerticalStackLayout v = new VerticalStackLayout { Spacing = 6 };
-		v.Children.Add(new Label { Text = "抓取当前页 → 存到哪个类型？", FontSize = 15, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, HorizontalOptions = LayoutOptions.Center });
-		v.Children.Add(new Label { Text = "只列出抓取页里现有的类型；选错类型时，抓取测试会提示你重新选。", FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap, HorizontalOptions = LayoutOptions.Center });
-		VerticalStackLayout list = new VerticalStackLayout { Spacing = 2 };
+		VerticalStackLayout v = new VerticalStackLayout { Spacing = 4 };
+		v.Children.Add(new Label { Text = "抓取当前页 → 存到哪个类型？", FontSize = 14, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, HorizontalOptions = LayoutOptions.Center });
+		v.Children.Add(new Label { Text = "只列出抓取页现有类型；选错会在抓取测试时提示重选。", FontSize = 9.5, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap, HorizontalOptions = LayoutOptions.Center });
+		VerticalStackLayout list = new VerticalStackLayout { Spacing = 1 };
 		foreach (string k in kinds)
 		{
 			string captured = k;
@@ -234,9 +234,9 @@ public sealed class AlookBrowserPage : ContentPage
 			{
 				Text = k,
 				FontSize = 13.5,
-				HeightRequest = 38,
-				CornerRadius = 8,
-				Padding = new Thickness(8, 0),
+				HeightRequest = 33,
+				CornerRadius = 7,
+				Padding = new Thickness(6, 0),
 				BackgroundColor = Color.FromArgb("#F5F7FA"),
 				TextColor = TitleColor,
 				HorizontalOptions = LayoutOptions.Fill
@@ -244,14 +244,18 @@ public sealed class AlookBrowserPage : ContentPage
 			b.Clicked += delegate { try { if (_pickTcs != null) _pickTcs.TrySetResult(captured); } catch { } };
 			list.Children.Add(b);
 		}
-		ScrollView sv = new ScrollView { Content = list, MaximumHeightRequest = 360 };
+		ScrollView sv = new ScrollView { Content = list, MaximumHeightRequest = 330 };
 		v.Children.Add(sv);
-		Button newBtn = new Button { Text = "＋ 新建类型…", FontSize = 13, HeightRequest = 38, CornerRadius = 8, BackgroundColor = Color.FromArgb("#E7F7EE"), TextColor = Color.FromArgb("#1F7A45") };
+		Grid pickBtns = new Grid { ColumnSpacing = 6 };
+		pickBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		pickBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		Button newBtn = new Button { Text = "＋ 新建类型…", FontSize = 12.5, HeightRequest = 34, CornerRadius = 7, Padding = new Thickness(4, 0), BackgroundColor = Color.FromArgb("#E7F7EE"), TextColor = Color.FromArgb("#1F7A45") };
 		newBtn.Clicked += delegate { try { if (_pickTcs != null) _pickTcs.TrySetResult("__new__"); } catch { } };
-		v.Children.Add(newBtn);
-		Button cancel = new Button { Text = "取消", FontSize = 13, HeightRequest = 38, CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor };
+		Button cancel = new Button { Text = "取消", FontSize = 12.5, HeightRequest = 34, CornerRadius = 7, Padding = new Thickness(4, 0), BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor };
 		cancel.Clicked += delegate { try { if (_pickTcs != null) _pickTcs.TrySetResult(null); } catch { } };
-		v.Children.Add(cancel);
+		pickBtns.Add(newBtn, 0, 0);
+		pickBtns.Add(cancel, 1, 0);
+		v.Children.Add(pickBtns);
 		card.Content = v;
 		overlay.Children.Add(card);
 		_root.Children.Add(overlay);
