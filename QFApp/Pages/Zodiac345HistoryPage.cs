@@ -81,6 +81,7 @@ namespace QFApp.Pages
 	private static string QueryKind(string k)
 	{
 		if (string.IsNullOrEmpty(k)) return "三肖";
+		if (k.Contains("平特一尾") || k.Contains("平特尾")) return "平特一尾";
 		if (k.Contains("平特一肖")) return "平特一肖";
 		if (k.Contains("平特肖")) return "平特肖";
 		if (k.Contains("杀一肖")) return "杀一肖";
@@ -489,8 +490,8 @@ namespace QFApp.Pages
 	private void BuildKindOptions(out List<string> labels, out List<string> keys)
 	{
 		// 用户要求：三肖 / 四肖 / 五肖 分开列，不再合成「3-5肖」
-		labels = new List<string> { "三肖", "四肖", "五肖", "七尾", "平特一肖", "一肖中特", "二肖中特", "杀一肖", "杀一尾", "杀半波" };
-		keys = new List<string> { "三肖", "四肖", "五肖", "七尾", "平特一肖", "一肖中特", "二肖中特", "杀一肖", "杀一尾", "杀半波" };
+		labels = new List<string> { "三肖", "四肖", "五肖", "七尾", "平特一肖", "平特一尾", "一肖中特", "二肖中特", "杀一肖", "杀一尾", "杀半波" };
+		keys = new List<string> { "三肖", "四肖", "五肖", "七尾", "平特一肖", "平特一尾", "一肖中特", "二肖中特", "杀一肖", "杀一尾", "杀半波" };
 		try
 		{
 			foreach (ScrapeRuleStore.ScrapeRuleInfo info in ScrapeRuleStore.Infos())
@@ -1200,7 +1201,7 @@ namespace QFApp.Pages
 			// 存档期号是「342期」这种写法，先取出数字；年份用存档年份，避免拿去年同号的那一期
 			int period = PeriodOf(e.Qi);
 			int year = SavedYear(e.SavedAt);
-			bool tailKind = _kind == "七尾";
+			bool tailKind = _kind == "七尾" || _kind == "平特一尾" || _kind == "平特尾";
 			// 3-5肖/一肖：特肖 = 特码（第 7 个球）的生肖；七尾：特码尾数 = 特码 % 10。
 			// 都用 Zodiac345Store 的口径（MxyEngine.ShengXiaoOf / SpecialZodiac），拿不到就不标星。
 			string sx = "";
@@ -1860,7 +1861,7 @@ namespace QFApp.Pages
 			{
 				int period = PeriodOf(e.Qi);
 				int year = SavedYear(e.SavedAt);
-				bool tailKind = _kind == "七尾";
+				bool tailKind = _kind == "七尾" || _kind == "平特一尾" || _kind == "平特尾";
 				string sx = "";
 				int specialTail = -1;
 				if (period > 0)

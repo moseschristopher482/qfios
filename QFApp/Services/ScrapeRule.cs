@@ -303,6 +303,22 @@ public sealed class ScrapeRule
 				StatsTitle = "跑狗王子 平特一肖；标题行无值，取带【】的那行；遇到六六风起结束",
 				Encoding = "自动"
 			},
+			// 用户要求：再加「平特一尾」——跑狗/平肖平码列表里所有 平特一尾/平特两尾/三尾/四尾/五尾/平特尾 合到一个来源
+			// 详情：360期 ‖日行千里‖平特一尾 : 【6尾】开 ?? 准；360期 【佣人自扰】平特两尾 : 【8尾,2尾】开 ?? 准
+			new ScrapeRule
+			{
+				Id = "aa5705755-pt1w",
+				Name = "平特一尾（aa5705755 平肖平码）",
+				Kind = "平特一尾",
+				Url = "https://aa.5705755.com/Article/ar_list/id/10/p/{page}.html",
+				ListMaxPages = 4,
+				ListPattern = @"<a[^>]*href=""(?<url>/Article/ar_content/id/\d+/tid/\d+\.html)""[^>]*>(?<title>[^<]*平特[^<]*尾[^<]*)</a>",
+				ItemPattern = @"(?<period>\d{3})期[^\n]*?平特[^\n]*?尾[^\n]*?[：:]\s*【\s*(?<value>[^】]*?尾[^】]*?)\s*】",
+				SourceName = "平特一尾（跑狗/平肖平码）",
+				StatsTitle = "平特尾：每期每人 1~6 个尾数",
+				Encoding = "自动",
+				RetryCount = 2
+			},
 			new ScrapeRule
 			{
 				Id = "48zl-4x",

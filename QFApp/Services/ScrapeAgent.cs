@@ -559,7 +559,16 @@ public sealed class ScrapeAgent
 			if (Regex.IsMatch(txt, @"【\s*\d{1,2}\s*合\s*】") || Regex.IsMatch(txt, @"(?<!\d)\d{1,2}\s*合(?!尾|彩)")) return "杀一合";
 			if (Regex.IsMatch(txt, @"(杀|禁)[^\n]{0,10}合数")) return "杀一合";
 			if (Regex.IsMatch(txt, @"(红|蓝|绿)\s*(单|双)")) return "杀半波";
-			if (Regex.IsMatch(txt, @"(?<!\d)\d\s*尾")) return txt.Contains("七尾") ? "七尾" : "杀一尾";
+			// 平特尾（平特一尾/两尾/三尾/四尾/五尾/平特尾）：按开头里「平特…尾」和「平特…肖」谁先出现来判断，
+			// 避免文末「下一篇」里另一类链接把类型带偏
+			string headEarly = title + " " + (txt.Length > 360 ? txt.Substring(0, 360) : txt);
+			string[] ptTailKeys = { "平特一尾", "平特尾", "平特中一尾", "平特两尾", "平特三尾", "平特四尾", "平特五尾" };
+			int ptTailAt = -1;
+			foreach (string kk in ptTailKeys) { int at = headEarly.IndexOf(kk, StringComparison.Ordinal); if (at >= 0 && (ptTailAt < 0 || at < ptTailAt)) ptTailAt = at; }
+			int ptZodAt = -1;
+			foreach (string kk in new[] { "平特一肖", "平特肖" }) { int at = headEarly.IndexOf(kk, StringComparison.Ordinal); if (at >= 0 && (ptZodAt < 0 || at < ptZodAt)) ptZodAt = at; }
+			if (ptTailAt >= 0 && (ptZodAt < 0 || ptTailAt < ptZodAt)) return "平特一尾";
+			if (Regex.IsMatch(txt, @"(杀|禁)[^\n]{0,16}【?\s*\d{1,2}\s*尾")) return "杀一尾";
 			// 36码 强特征：要么有一长串号码，要么标题/开头就有「36码」；不能因为文末「下一篇：精准36码」就把九肖页误判成36码
 			bool hasLongNums36 = Regex.IsMatch(txt, @"(?:\d{2}[\s,，.．·]*){20,}");
 			string head36 = title + " " + (txt.Length > 240 ? txt.Substring(0, 240) : txt);
@@ -579,6 +588,7 @@ public sealed class ScrapeAgent
 				("杀二尾", new[] { "杀二尾" }),
 				("九肖", new[] { "九肖", "9肖", "连中九肖", "品牌九肖" }),
 				("杀半波", new[] { "杀半波" }),
+				("平特一尾", new[] { "平特一尾", "平特尾", "平特中一尾", "平特两尾", "平特三尾", "平特四尾", "平特五尾" }),
 				("平特一肖", new[] { "平特一肖" }),
 				("平特肖", new[] { "平特肖" }),
 				("一肖中特", new[] { "一肖中特", "①肖中特" }),
@@ -627,6 +637,8 @@ public sealed class ScrapeAgent
 				return txt.Contains("一肖中特") && hasZodiac;
 			if (c.Contains("二肖中特"))
 				return txt.Contains("二肖中特") && hasZodiac;
+			if (c.Contains("平特") && c.Contains("尾"))
+				return txt.Contains("平特") && Regex.IsMatch(txt, @"\d\s*尾");
 			if (c.Contains("平特"))
 				return txt.Contains("平特") && hasZodiac;
 			if (c.Contains("杀") && c.Contains("肖"))
@@ -647,6 +659,7 @@ public sealed class ScrapeAgent
 		if (e == "36码") return c.Contains("36码") || c.Contains("三十六码") || c.Contains("36个");
 		if (e == "杀一肖") return c.Contains("杀") && (c.Contains("一肖") || c.Contains("杀肖") || c.Contains("肖"));
 		if (e == "杀一合" || e == "合数") return c.Contains("合");
+		if (e == "平特一尾") return c.Contains("平特") && c.Contains("尾");
 		if (e == "平特一肖" || e == "平特肖") return c.Contains("平特") && c.Contains("肖");
 		if (e == "一肖中特") return c.Contains("一肖中特") || c.Contains("①肖中特");
 		if (e == "二肖中特") return c.Contains("二肖中特") || c.Contains("②肖中特");

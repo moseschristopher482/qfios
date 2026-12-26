@@ -1993,6 +1993,32 @@ public static class SourceStatsFormat
 		}
 		// 所有「肖」类（一肖/九肖/八肖/六肖/三肖/四肖/五肖/平特肖/肖中特…）都按 12 生肖逐个计数：
 		// 九肖一个人有 9 个生肖，每个生肖 +1（不再把一整组 9 肖当成一种值 → 60 人=60 种没意义）
+		else if (r.Kind == "平特一尾" || r.Kind == "平特尾")
+		{
+			// 平特尾：每人 1~6 个尾；按单个尾数统计（和七尾/尾数一样的口径），0~9 尾没出现的进 0 次
+			Dictionary<int, int> pt = new Dictionary<int, int>();
+			for (int i = 0; i < 10; i++) pt[i] = 0;
+			int ptTails = 0;
+			foreach (StatRow row in rows)
+			{
+				foreach (string part in (row.Value ?? "").Split(new[] { ',', '，', '、', ' ', '\t', '|', '；', ';' }, StringSplitOptions.RemoveEmptyEntries))
+				{
+					Match m = Regex.Match(part, @"(\d)\s*尾");
+					if (!m.Success) m = Regex.Match(part, @"(\d)");
+					if (!m.Success) continue;
+					int t;
+					if (!int.TryParse(m.Groups[1].Value, out t) || t < 0 || t > 9) continue;
+					pt[t]++; ptTails++;
+				}
+			}
+			lines.Add("统计：共 " + total + " 人｜" + period + " 期｜不同尾数 " + pt.Count(x => x.Value > 0) + " 个");
+			lines.Add("校验 抓到 " + total + " 条，共 " + ptTails + " 个尾");
+			foreach (var g in pt.GroupBy(x => x.Value).OrderBy(g2 => g2.Key))
+			{
+				List<int> ts = g.Select(x => x.Key).OrderBy(x => x).ToList();
+				lines.Add("〖" + g.Key + "次〗:" + string.Join(",", ts.Select(t => t + "尾")) + ",(" + ts.Count + "码)");
+			}
+		}
 		else if (!string.IsNullOrEmpty(r.Kind) && r.Kind.Contains("肖"))
 		{
 			// 生肖出现次数：按字数统计（一个人可能写「鼠狗兔」多肖），次数升序，同次数并列
@@ -2108,7 +2134,7 @@ public static class SourceStatsFormat
 		if (broken.Count > 0)
 			parts.Add(broken.Count + " 个打不开（" + JoinNames(broken.Select(x => ShortName(x.Name))) + "）");
 		string sourceLabel;
-		if (r.Kind == "七尾" || r.Kind == "杀尾") sourceLabel = "尾数源";
+		if (r.Kind == "七尾" || r.Kind == "杀尾" || r.Kind == "平特一尾" || r.Kind == "平特尾") sourceLabel = "尾数源";
 		else if (r.Kind == "一肖") sourceLabel = "生肖源";
 		else if (string.IsNullOrEmpty(r.Kind)) sourceLabel = "来源";
 		else sourceLabel = r.Kind + "源";

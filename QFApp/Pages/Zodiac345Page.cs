@@ -330,6 +330,7 @@ public class Zodiac345Page : ContentPage
 	{
 		string s = CleanKind(k);
 		// 先判更具体的名字，避免「一肖中特/二肖中特/杀一肖」都被 Contains("一肖") 归成一类
+		if (s.Contains("平特一尾") || s.Contains("平特尾")) return "平特一尾";
 		if (s.Contains("平特一肖")) return "平特一肖";
 		if (s.Contains("平特肖")) return "平特肖";
 		if (s.Contains("杀一肖")) return "杀一肖";
