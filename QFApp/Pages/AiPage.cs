@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using Microsoft.Maui.Devices;
+using Microsoft.Maui.Dispatching;
 using Microsoft.Maui.Storage;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -67,6 +68,12 @@ public class AiPage : ContentPage
 	private readonly Label _aiModeLabel = new Label { FontSize = 11, TextColor = SubColor, Margin = new Thickness(2, 0, 0, 0) };
 	/// <summary>AI 页顶部「当前彩种」条：跟主页选中的彩种联动，一眼看出 AI 读的是哪个彩种。</summary>
 	private readonly Label _drawTypeBanner = new Label { Text = "", FontSize = 12.5, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1B3A8B"), BackgroundColor = Color.FromArgb("#EAF1FF"), Padding = new Thickness(9, 5), Margin = new Thickness(0, 3, 0, 1), LineBreakMode = LineBreakMode.TailTruncation };
+	// AI 页「开奖记录（全部彩种）」卡片：跟主页一样彩色球+生肖；当前彩种高亮、实时刷新
+	private readonly Label _drawLiveTime = new Label { FontSize = 10, TextColor = SubColor };
+	private readonly VerticalStackLayout _drawListHost = new VerticalStackLayout { Spacing = 1 };
+	private Button _drawRefreshBtn;
+	private IDispatcherTimer _drawTimer;
+	private bool _drawRefreshing;
 	private readonly Entry _model = new Entry { Text = "deepseek-chat", FontSize = 12 };
 	private readonly Entry _base = new Entry { Text = "https://api.deepseek.com", FontSize = 12 };
 	// 视觉模型（可选）：填了就能直接发图，不必靠 OCR
@@ -522,6 +529,8 @@ public class AiPage : ContentPage
 		// 当前彩种条：主页选哪个彩种就显示哪个；AI 读的也是这个彩种最近 20 期
 		RefreshDrawTypeBanner();
 		root.Children.Insert(root.Children.IndexOf(titleLabel) + 1, _drawTypeBanner);
+		// 当前彩种开奖记录（实时 + 彩色 + 刷新）
+		root.Children.Insert(root.Children.IndexOf(_drawTypeBanner) + 1, BuildDrawPanel());
 
 		Border logBox = new Border
 		{
@@ -909,9 +918,9 @@ public class AiPage : ContentPage
 			DisplayInfo info = DeviceDisplay.MainDisplayInfo;
 			double h = info.Height / (info.Density > 0 ? info.Density : 1);
 			if (h < 400) h = 400;
-			double cap = h * 0.34;
-			if (cap < 170) cap = 170;
-			if (cap > 260) cap = 260;
+			double cap = h * 0.44;
+			if (cap < 200) cap = 200;
+			if (cap > 360) cap = 360;
 			return cap;
 		}
 		catch
@@ -1321,6 +1330,7 @@ public class AiPage : ContentPage
 	private async Task SendAsync()
 	{
 		try { RefreshDrawTypeBanner(); } catch { }   // 发送前再同步一次当前彩种
+		try { await RefreshDrawPanelAsync(false, true); } catch { }
 		try
 		{
 			await SendCoreAsync();
@@ -3403,6 +3413,258 @@ public class AiPage : ContentPage
 		}
 	}
 
+	/// <summary>开奖记录卡片：跟主页一样彩色球+生肖，列出全部彩种最新一期；当前彩种高亮，可刷新/自动刷新。</summary>
+	private View BuildDrawPanel()
+	{
+		Grid head = new Grid { ColumnSpacing = 6 };
+		head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		Label title = new Label { Text = "📊 开奖记录（全部彩种）", FontSize = 11.5, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center };
+		_drawRefreshBtn = new Button
+		{
+			Text = "⟳ 刷新",
+			FontSize = 10.5,
+			HeightRequest = 26,
+			MinimumHeightRequest = 26,
+			Padding = new Thickness(8, 0),
+			CornerRadius = 7,
+			BackgroundColor = Color.FromArgb("#EAF1FF"),
+			TextColor = Color.FromArgb("#1B3A8B"),
+			VerticalOptions = LayoutOptions.Center
+		};
+		_drawRefreshBtn.Clicked += async delegate { await RefreshDrawPanelAsync(true); };
+		head.Add(title, 0, 0);
+		head.Add(_drawRefreshBtn, 1, 0);
+		VerticalStackLayout v = new VerticalStackLayout { Spacing = 2 };
+		v.Children.Add(head);
+		v.Children.Add(_drawLiveTime);
+		v.Children.Add(_drawListHost);
+		return new Border
+		{
+			BackgroundColor = Colors.White,
+			Stroke = Color.FromArgb("#E3E8EF"),
+			StrokeThickness = 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 10 },
+			Padding = new Thickness(7, 5),
+			Margin = new Thickness(0, 2, 0, 2),
+			Content = v
+		};
+	}
+
+	/// <summary>号码 → 当年生肖（和主页球下生肖同一口径）。</summary>
+	private static string ZodiacForBall(int n, int year)
+	{
+		try
+		{
+			string[] sxs = MxyEngine.ShengXiaoNames(year);
+			int idx = MxyEngine.ShengXiaoOf(n);
+			if (sxs != null && sxs.Length >= 12 && idx >= 1 && idx <= 12) return sxs[idx - 1];
+		}
+		catch { }
+		return "";
+	}
+
+	/// <summary>小号号码球（和主页一样：波色圆球 + 下方生肖；特别号黄边）。</summary>
+	private static View MiniBall(int n, bool special, int year)
+	{
+		VerticalStackLayout box = new VerticalStackLayout { Spacing = 0, WidthRequest = 25 };
+		Border b = new Border
+		{
+			BackgroundColor = ResultPanel.BallColorOf(n),
+			Stroke = special ? Color.FromArgb("#FFD60A") : Color.FromArgb("#FFFFFF"),
+			StrokeThickness = special ? 1.6 : 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 11 },
+			WidthRequest = 22,
+			HeightRequest = 22,
+			HorizontalOptions = LayoutOptions.Center
+		};
+		b.Content = new Label
+		{
+			Text = n.ToString("00"),
+			FontSize = 9.5,
+			FontAttributes = FontAttributes.Bold,
+			TextColor = Colors.White,
+			HorizontalOptions = LayoutOptions.Center,
+			VerticalOptions = LayoutOptions.Center
+		};
+		box.Children.Add(b);
+		string z = ZodiacForBall(n, year);
+		box.Children.Add(new Label { Text = z, FontSize = 7.5, TextColor = SubColor, HorizontalOptions = LayoutOptions.Center });
+		return box;
+	}
+
+	/// <summary>一行彩种最新开奖：彩种名 + 期号 + 彩色球+生肖（当前彩种蓝底高亮；左右可滑，长期号不挤）。</summary>
+	private View BuildDrawRow(DrawType t, Draw latest, bool current)
+	{
+		Grid row = new Grid { ColumnSpacing = 4, Padding = new Thickness(current ? 5 : 2, 2, 2, 2), BackgroundColor = current ? Color.FromArgb("#EAF1FF") : Colors.Transparent };
+		row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(70) });
+		row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		row.Add(new Label
+		{
+			Text = (current ? "▶ " : "") + (t != null ? t.Name : "?"),
+			FontSize = 10,
+			FontAttributes = current ? FontAttributes.Bold : FontAttributes.None,
+			TextColor = current ? Color.FromArgb("#1B3A8B") : TitleColor,
+			VerticalOptions = LayoutOptions.Center,
+			LineBreakMode = LineBreakMode.TailTruncation
+		}, 0, 0);
+		if (latest == null)
+		{
+			row.Add(new Label { Text = "暂无数据", FontSize = 10, TextColor = SubColor, VerticalOptions = LayoutOptions.Center }, 1, 0);
+			return row;
+		}
+		int yr = 2026;
+		try { if (!string.IsNullOrEmpty(latest.Date) && latest.Date.Length >= 4) int.TryParse(latest.Date.Substring(0, 4), out yr); } catch { }
+		HorizontalStackLayout hs = new HorizontalStackLayout { Spacing = 1, VerticalOptions = LayoutOptions.Center };
+		hs.Children.Add(new Label { Text = DrawText.Period(latest) + "期", FontSize = 9.5, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center, Margin = new Thickness(0, 0, 3, 0) });
+		int bc = latest.BallCount > 0 && latest.BallCount <= latest.Balls.Length ? latest.BallCount : 7;
+		for (int k = 0; k < bc && k < latest.Balls.Length; k++)
+		{
+			bool sp = bc == 7 && k == 6;
+			if (sp) hs.Children.Add(new Label { Text = "+", FontSize = 12, TextColor = Color.FromArgb("#9AA6B2"), VerticalOptions = LayoutOptions.Center, Margin = new Thickness(1, 0, 1, 0) });
+			hs.Children.Add(MiniBall(latest.Balls[k], sp, yr));
+		}
+		row.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never, Content = hs }, 1, 0);
+		return row;
+	}
+
+	/// <summary>读所有彩种的最新一期（当前彩种用内存里的实时数据；其它彩种读本地/包内，不联网）。</summary>
+	private async Task<List<(DrawType T, Draw Latest)>> LoadAllLatestAsync()
+	{
+		List<(DrawType T, Draw Latest)> list = new List<(DrawType, Draw)>();
+		try
+		{
+			foreach (DrawType t in DrawRepo.Types)
+			{
+				if (t == null) continue;
+				List<Draw> rows = null;
+				if (t == DrawRepo.Cur) rows = DrawStore.Rows;
+				if (rows == null || rows.Count == 0)
+				{
+					try
+					{
+						string txt = await DrawRepo.LoadForAsync(t);
+						rows = string.IsNullOrEmpty(txt) ? new List<Draw>() : DrawStore.Parse(txt);
+					}
+					catch { rows = new List<Draw>(); }
+				}
+				Draw latest = rows != null && rows.Count > 0 ? rows[rows.Count - 1] : null;
+				list.Add((t, latest));
+			}
+		}
+		catch { }
+		return list;
+	}
+
+	private void RenderAllDraws(List<(DrawType T, Draw Latest)> all)
+	{
+		try
+		{
+			_drawListHost.Children.Clear();
+			if (all == null) return;
+			foreach (var it in all) _drawListHost.Children.Add(BuildDrawRow(it.T, it.Latest, it.T == DrawRepo.Cur));
+		}
+		catch { }
+	}
+
+	/// <summary>刷新开奖记录：forceOnline=true 走联网（点「⟳ 刷新」，当前彩种 + 5分钟彩种）；false 读本地/按间隔自动补最新。</summary>
+	private async Task RefreshDrawPanelAsync(bool forceOnline, bool silent = false)
+	{
+		if (_drawRefreshing) return;
+		_drawRefreshing = true;
+		try
+		{
+			if (!silent)
+			{
+				try { if (_drawRefreshBtn != null) { _drawRefreshBtn.IsEnabled = false; _drawRefreshBtn.Text = "刷新中…"; } } catch { }
+			}
+			try
+			{
+				if (forceOnline)
+				{
+					int keep = DrawRepo.Current;
+					try
+					{
+						try { await DrawRepo.UpdateCurrentAsync(true, 3); } catch { }
+						// 顺手更新其它 5 分钟彩种（澳门5分/宾果）；每日彩种不重复联网，避免拖慢
+						for (int i = 0; i < DrawRepo.Types.Count; i++)
+						{
+							if (i == keep) continue;
+							DrawType ot = DrawRepo.Types[i];
+							if (ot == null || ot.AutoRefreshSeconds <= 0) continue;
+							try { DrawRepo.Current = i; await DrawRepo.UpdateCurrentAsync(true, 3); } catch { }
+						}
+					}
+					finally { DrawRepo.Current = keep; }
+					try { await DrawStore.LoadAsync(true); } catch { }
+				}
+				else
+				{
+					try
+					{
+						if (DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true);
+						else await DrawStore.LoadAsync(false);
+					}
+					catch { }
+				}
+			}
+			catch { }
+			RefreshDrawTypeBanner();
+			List<(DrawType T, Draw Latest)> all = await LoadAllLatestAsync();
+			RenderAllDraws(all);
+			int okCount = 0;
+			foreach (var it in all) if (it.Latest != null) okCount++;
+			_drawLiveTime.Text = "当前 " + (DrawRepo.Cur != null ? DrawRepo.Cur.Name : "?") + " · " + okCount + "/" + DrawRepo.Types.Count + " 个彩种有数据 · 更新 " + DateTime.Now.ToString("HH:mm:ss") + " · 每 60 秒自动刷新";
+			_drawLiveTime.TextColor = SubColor;
+			if (forceOnline && (DrawStore.Rows == null || DrawStore.Rows.Count == 0))
+			{
+				string err = DrawRepo.LastFailText ?? "";
+				if (err.Length > 100) err = err.Substring(0, 100) + "…";
+				try
+				{
+					_drawLiveTime.Text = "刷新失败：" + (err.Length > 0 ? err : "拉不到开奖数据，可回主页刷新");
+					_drawLiveTime.TextColor = Color.FromArgb("#FF3B30");
+				}
+				catch { }
+			}
+		}
+		finally
+		{
+			_drawRefreshing = false;
+			if (!silent)
+			{
+				try { if (_drawRefreshBtn != null) { _drawRefreshBtn.IsEnabled = true; _drawRefreshBtn.Text = "⟳ 刷新"; } } catch { }
+			}
+		}
+	}
+
+	/// <summary>AI 页可见时每 60 秒自动刷新当前彩种开奖，并重绘全部彩种最新记录。</summary>
+	private void StartDrawTimer()
+	{
+		try
+		{
+			if (_drawTimer != null) _drawTimer.Stop();
+			_drawTimer = Dispatcher.CreateTimer();
+			_drawTimer.Interval = TimeSpan.FromSeconds(60);
+			_drawTimer.Tick += async delegate
+			{
+				try
+				{
+					if (!IsVisible || _drawRefreshing) return;
+					await RefreshDrawPanelAsync(false, true);
+				}
+				catch { }
+			};
+			_drawTimer.Start();
+		}
+		catch { }
+	}
+
+	private void StopDrawTimer()
+	{
+		try { if (_drawTimer != null) _drawTimer.Stop(); } catch { }
+	}
+
 	/// <summary>刷新 AI 页「当前彩种」条（与主页当前彩种联动）。</summary>
 	private void RefreshDrawTypeBanner()
 	{
@@ -3421,9 +3683,10 @@ public class AiPage : ContentPage
 	protected override void OnAppearing()
 	{
 		try { App.LogNote("AI页 OnAppearing 开始"); } catch { }
-		// 用户要求：AI 窗口接上主页选中的彩种 —— 每次进页面都确保开奖库是当前彩种
-		try { _ = DrawStore.LoadAsync(false); } catch { }
+		// 用户要求：AI 窗口接上主页选中的彩种 —— 每次进页面都确保开奖库是当前彩种，并刷新开奖记录卡片
 		try { RefreshDrawTypeBanner(); } catch { }   // 当前彩种条同步（主页切了彩种，进 AI 页立刻显示）
+		try { _ = RefreshDrawPanelAsync(false, true); } catch { }   // 开奖记录：全部彩种最新 + 当前彩种实时
+		try { StartDrawTimer(); } catch { }
 		// 基类调用也要兜：iOS 上 OnAppearing 里抛异常是「整页闪退」的经典触发点，
 		// 而且 MAUI 自己的 async void 包装会把异常直接抛到未处理异常里。
 		try
@@ -3507,6 +3770,7 @@ public class AiPage : ContentPage
 	/// <summary>离开页面时把键盘订阅解掉，避免订阅堆到被释放的控件上（iOS 上也会崩）。</summary>
 	protected override void OnDisappearing()
 	{
+		try { StopDrawTimer(); } catch { }
 		try
 		{
 			base.OnDisappearing();
