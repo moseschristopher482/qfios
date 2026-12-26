@@ -38,6 +38,10 @@ public sealed class AlookBrowserPage : ContentPage
 	private CancellationTokenSource _grabCts;
 	private bool _picking;
 	private Grid _pickOverlay;
+	// 导航竞态保护：手动输入新网址后，旧页面迟到的 Navigating/Navigated 事件不能再把网址栏改回旧网址
+	private string _pendingTarget = "";
+	private string _blockedOldUrl = "";
+	private DateTime _pendingAtUtc = DateTime.MinValue;
 
 	/// <summary>页面内链接修复（当前页立即生效；新文档由 MauiProgram 的 WKUserScript 兜底）。</summary>
 	private const string FixBlankLinksJs = @"(function(){try{var b=document.querySelector('base[target]');if(b)b.setAttribute('target','_self');var els=document.querySelectorAll('a[target],form[target],area[target]');for(var i=0;i<els.length;i++){var t=(els[i].getAttribute('target')||'').toLowerCase();if(t==='_blank'||t==='_new'||t==='_top'||t==='_parent')els[i].setAttribute('target','_self');}try{window.open=function(u){if(u){try{window.location.href=u;}catch(e){}}return window;};}catch(e){}document.addEventListener('click',function(ev){var a=ev.target;while(a&&a.tagName&&a.tagName!=='A')a=a.parentElement;if(a&&a.target&&a.target!=='_self')a.setAttribute('target','_self');},true);}catch(e){}})();";
@@ -124,26 +128,28 @@ public sealed class AlookBrowserPage : ContentPage
 		{
 			try
 			{
-				if (!string.IsNullOrEmpty(e.Url) && e.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-				{
-					_url.Text = e.Url;
-					StartLoading();
-					ShowStatus("正在加载：" + Shorten(e.Url, 70), false);
-				}
+				if (string.IsNullOrEmpty(e.Url) || !e.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
+				if (IsStaleOldNav(e.Url)) return;   // 旧页面迟到的加载事件：忽略，别把新填的网址改回旧网址
+				AcceptNavUrl(e.Url, false);
+				StartLoading();
+				ShowStatus("正在加载：" + Shorten(e.Url, 70), false);
 			}
 			catch { }
 		};
 		_web.Navigated += delegate (object s, WebNavigatedEventArgs e)
 		{
+			try
+			{
+				if (!string.IsNullOrEmpty(e.Url) && e.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase) && IsStaleOldNav(e.Url)) return;
+			}
+			catch { }
 			try { FinishLoading(); } catch { }
 			try { _ = _web.EvaluateJavaScriptAsync(FixBlankLinksJs); } catch { }
 			try
 			{
 				if (!string.IsNullOrEmpty(e.Url) && e.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
 				{
-					_currentUrl = e.Url;
-					_url.Text = e.Url;
-					Preferences.Set("browser_last_url", e.Url);
+					AcceptNavUrl(e.Url, true);
 					ShowStatus("已打开，点「📥 抓取当前页」选类型即可。", false);
 				}
 			}
@@ -167,8 +173,9 @@ public sealed class AlookBrowserPage : ContentPage
 		{
 			if (_started) return;
 			_started = true;
+			// 只在还没打开过任何页面时才恢复上次网址；已有页面就保持当前页，不自动跳回旧网址
 			string last = Preferences.Get("browser_last_url", "") ?? "";
-			if (last.Length > 0) Navigate(last);
+			if (last.Length > 0 && string.IsNullOrEmpty(_currentUrl)) Navigate(last);
 		}
 		catch { }
 	}
@@ -230,6 +237,57 @@ public sealed class AlookBrowserPage : ContentPage
 		catch { }
 	}
 
+	private static string NormUrl(string u)
+	{
+		u = (u ?? "").Trim();
+		int h = u.IndexOf('#');
+		if (h >= 0) u = u.Substring(0, h);
+		return u.TrimEnd('/');
+	}
+
+	/// <summary>这次到达的 URL 是不是「手动跳转前旧页面」迟到的导航事件。</summary>
+	private bool IsStaleOldNav(string url)
+	{
+		try
+		{
+			if (string.IsNullOrEmpty(url)) return false;
+			if (_pendingTarget.Length == 0 || _blockedOldUrl.Length == 0) return false;
+			if ((DateTime.UtcNow - _pendingAtUtc).TotalSeconds > 15) return false;
+			if (NormUrl(url) == NormUrl(_pendingTarget)) return false;   // 用户就是要回这个网址
+			return NormUrl(url) == NormUrl(_blockedOldUrl);
+		}
+		catch { return false; }
+	}
+
+	/// <summary>接受一次导航的 URL：更新网址栏/当前网址；只在用户没在输入时改网址栏（不抢光标）。</summary>
+	private void AcceptNavUrl(string url, bool navigated)
+	{
+		try
+		{
+			if (string.IsNullOrEmpty(url) || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
+			_currentUrl = url;
+			Preferences.Set("browser_last_url", url);
+			bool focused = false;
+			try { focused = _url.IsFocused; } catch { }
+			if (navigated || !focused)
+			{
+				try { _url.Text = url; } catch { }
+			}
+			// 已经到达新目标（或发生了新站内跳转）：解除旧页面保护，之后的正常点击都放行
+			if (_blockedOldUrl.Length > 0 && NormUrl(url) != NormUrl(_blockedOldUrl))
+			{
+				_blockedOldUrl = "";
+				_pendingTarget = "";
+			}
+			else if (_pendingTarget.Length > 0 && NormUrl(url) == NormUrl(_pendingTarget))
+			{
+				_blockedOldUrl = "";
+				_pendingTarget = "";
+			}
+		}
+		catch { }
+	}
+
 	private void Navigate(string raw)
 	{
 		try
@@ -238,6 +296,12 @@ public sealed class AlookBrowserPage : ContentPage
 			if (u.Length == 0) { ShowStatus("先输入网址。", true); return; }
 			if (!u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !u.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
 				u = "https://" + u;
+			string old = _currentUrl ?? "";
+			_blockedOldUrl = (old.Length > 0 && NormUrl(old) != NormUrl(u)) ? old : "";
+			_pendingTarget = u;
+			_pendingAtUtc = DateTime.UtcNow;
+			try { _url.Unfocus(); } catch { }   // 收起键盘，避免输入时被页面事件改字
+			try { _ = _web.EvaluateJavaScriptAsync("try{window.stop()}catch(e){}"); } catch { }   // 停掉旧页面还没完成的加载
 			_currentUrl = u;
 			_url.Text = u;
 			Preferences.Set("browser_last_url", u);
