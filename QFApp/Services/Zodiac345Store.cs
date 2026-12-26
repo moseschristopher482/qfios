@@ -4,6 +4,8 @@ using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace QFApp.Services;
@@ -485,6 +487,150 @@ public static class Zodiac345Store
 			}
 		}
 		catch { return ""; }
+	}
+
+	/// <summary>历史记录导出/导入用的备份条。</summary>
+	public sealed class HistoryExportEntry
+	{
+		public string Kind { get; set; } = "";
+		public string Qi { get; set; } = "";
+		public string Type { get; set; } = "";
+		public string SavedAt { get; set; } = "";
+		public string Text { get; set; } = "";
+		public int Star { get; set; } = -1;
+		public int Repeat { get; set; } = 1;
+	}
+
+	public sealed class HistoryExportFile
+	{
+		public string App { get; set; } = "AI数据大师";
+		public string Kind { get; set; } = "history";
+		public int Version { get; set; } = 1;
+		public string ExportedAt { get; set; } = "";
+		public int Count { get; set; }
+		public List<HistoryExportEntry> Entries { get; set; } = new List<HistoryExportEntry>();
+	}
+
+	/// <summary>导出全部类型的历史记录（XY\自定义统计\*）成一个 JSON 文本；count=条数。</summary>
+	public static string ExportHistoryJson(out int count, out string error)
+	{
+		count = 0;
+		error = "";
+		try
+		{
+			string root = Path.Combine(XyDirs.Root, "自定义统计");
+			List<HistoryExportEntry> entries = new List<HistoryExportEntry>();
+			if (Directory.Exists(root))
+			{
+				foreach (string dir in Directory.GetDirectories(root).OrderBy(x => x, StringComparer.Ordinal))
+				{
+					string kind = Path.GetFileName(dir);
+					List<Entry> list;
+					try { list = ListCustom(kind); } catch { continue; }
+					foreach (Entry e in list)
+					{
+						if (e == null || string.IsNullOrWhiteSpace(e.Text)) continue;
+						entries.Add(new HistoryExportEntry
+						{
+							Kind = kind,
+							Qi = e.Qi ?? "",
+							Type = e.Type ?? "",
+							SavedAt = e.SavedAt ?? "",
+							Text = e.Text ?? "",
+							Star = e.Star,
+							Repeat = e.Repeat
+						});
+					}
+				}
+			}
+			entries = entries.OrderBy(e => e.Kind, StringComparer.Ordinal).ThenBy(e => e.Qi, StringComparer.Ordinal).ToList();
+			count = entries.Count;
+			HistoryExportFile file = new HistoryExportFile { ExportedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), Count = count, Entries = entries };
+			JsonSerializerOptions opt = new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+			return JsonSerializer.Serialize(file, opt);
+		}
+		catch (Exception ex)
+		{
+			error = ex.Message;
+			return "";
+		}
+	}
+
+	/// <summary>导入历史记录备份：按类型写回 XY\自定义统计\&lt;类型&gt;\；内容指纹重复、或同类型同期已有（内容不同）的跳过，不覆盖现有记录。</summary>
+	public static bool ImportHistoryJson(string json, out int added, out int skipped, out string error)
+	{
+		added = 0;
+		skipped = 0;
+		error = "";
+		try
+		{
+			if (string.IsNullOrWhiteSpace(json)) { error = "文件是空的"; return false; }
+			HistoryExportFile file = null;
+			try
+			{
+				file = JsonSerializer.Deserialize<HistoryExportFile>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+			}
+			catch (Exception ex) { error = "不是有效的历史记录备份文件（" + ex.Message + "）"; return false; }
+			if (file == null || file.Entries == null || file.Entries.Count == 0) { error = "备份文件里没有历史记录"; return false; }
+			Dictionary<string, HashSet<string>> fps = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+			Dictionary<string, HashSet<int>> periods = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
+			string root = Path.Combine(XyDirs.Root, "自定义统计");
+			foreach (HistoryExportEntry it in file.Entries)
+			{
+				if (it == null || string.IsNullOrWhiteSpace(it.Text)) { skipped++; continue; }
+				string kind = (it.Kind ?? "").Trim();
+				if (kind.Length == 0) kind = "三肖";
+				HashSet<string> fset;
+				HashSet<int> pset;
+				if (!fps.TryGetValue(kind, out fset))
+				{
+					List<Entry> old = ListCustom(kind);
+					fset = new HashSet<string>(old.Where(x => x != null && !string.IsNullOrEmpty(x.Fingerprint)).Select(x => x.Fingerprint));
+					pset = new HashSet<int>(old.Where(x => x != null).Select(x => PeriodOfQi(x.Qi)));
+					fps[kind] = fset;
+					periods[kind] = pset;
+				}
+				else pset = periods[kind];
+				string fp = Fingerprint(it.Text);
+				if (fp.Length > 0 && fset.Contains(fp)) { skipped++; continue; }
+				int period = PeriodOfQi(it.Qi);
+				if (period > 0 && pset.Contains(period)) { skipped++; continue; }
+				string dir = Path.Combine(root, SafeDirName(kind));
+				Directory.CreateDirectory(dir);
+				string qi = string.IsNullOrWhiteSpace(it.Qi) ? (period > 0 ? period + "期" : "") : it.Qi.Trim();
+				string prefix = string.IsNullOrWhiteSpace(it.Type) ? kind : it.Type.Trim();
+				string path = period > 0
+					? Path.Combine(dir, SafeDirName(kind) + "_" + period + ".txt")
+					: Path.Combine(dir, SafeDirName(kind) + "_" + DateTime.Now.ToString("yyyyMMddHHmmss") + ".txt");
+				string basePath = path;
+				int suffix = 1;
+				while (File.Exists(path)) { path = basePath.Substring(0, basePath.Length - 4) + "_" + suffix + ".txt"; suffix++; }
+				string savedAt = string.IsNullOrWhiteSpace(it.SavedAt) ? DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") : it.SavedAt.Trim();
+				WriteEntry(path, qi, prefix, savedAt, it.Text ?? "", fp, 1);
+				if (it.Star == 0 || it.Star == 1) { try { SetStar(path, it.Star == 1); } catch { } }
+				fset.Add(fp);
+				if (period > 0) pset.Add(period);
+				added++;
+			}
+			try { WriteCombinedAutoBackup(); } catch { }
+			return true;
+		}
+		catch (Exception ex)
+		{
+			error = ex.Message;
+			return false;
+		}
+	}
+
+	private static int PeriodOfQi(string qi)
+	{
+		try
+		{
+			Match m = Regex.Match(qi ?? "", @"\d+");
+			int n;
+			return m.Success && int.TryParse(m.Value, out n) ? n : 0;
+		}
+		catch { return 0; }
 	}
 
 	private static void WriteEntry(string path, string qi, string prefix, string savedAt, string text, string fp, int repeat)

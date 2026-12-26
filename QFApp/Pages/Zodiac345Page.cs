@@ -294,6 +294,17 @@ public class Zodiac345Page : ContentPage
 		};
 		root.Children.Add(_out);
 
+		// 用户要求：历史记录加「导入/导出」（备份全部类型的历史，换机/重装后可恢复）
+		Grid histIO = new Grid { ColumnSpacing = 6, Margin = new Thickness(0, 8, 0, 0) };
+		histIO.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		histIO.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		Button expHist = new() { Text = "📤 导出历史记录", FontSize = 12, CornerRadius = 8, HeightRequest = 32, BackgroundColor = Color.FromArgb("#E7F7EE"), TextColor = Color.FromArgb("#1F7A45") };
+		expHist.Clicked += async delegate { await ExportHistoryAsync(); };
+		Button impHist = new() { Text = "📥 导入历史记录", FontSize = 12, CornerRadius = 8, HeightRequest = 32, BackgroundColor = Color.FromArgb("#EAF1FF"), TextColor = Color.FromArgb("#1B3A8B") };
+		impHist.Clicked += async delegate { await ImportHistoryAsync(); };
+		histIO.Add(expHist, 0, 0);
+		histIO.Add(impHist, 1, 0);
+		root.Children.Add(histIO);
 		// 用户要求：结果框下面直接显示历史记录（不用再点进历史页）；未开奖的预测期标红
 		root.Children.Add(new Label { Text = "📜 历史记录（最新在上；未开奖的预测期标红）", FontSize = 13, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1F2A36"), Margin = new Thickness(0, 8, 0, 0) });
 		_histInlineHost = new VerticalStackLayout { Spacing = 8 };
@@ -715,6 +726,69 @@ public class Zodiac345Page : ContentPage
 		{
 		}
 		QFApp.Services.UiPerf.End("生肖345页", __uiT);
+	}
+
+	/// <summary>导出全部历史记录：写 JSON 到缓存目录，再走系统分享面板（存储到文件/微信/网盘）。</summary>
+	private async Task ExportHistoryAsync()
+	{
+		try
+		{
+			int n;
+			string err;
+			string json = Zodiac345Store.ExportHistoryJson(out n, out err);
+			if (!string.IsNullOrEmpty(err)) { _status.Text = "导出失败：" + err; await DisplayAlert("导出失败", err, "好"); return; }
+			if (n <= 0) { _status.Text = "还没有历史记录可导出"; await DisplayAlert("没有历史记录", "当前还没有可导出的历史记录。", "好"); return; }
+			string dir = System.IO.Path.Combine(Microsoft.Maui.Storage.FileSystem.CacheDirectory, "history_export");
+			System.IO.Directory.CreateDirectory(dir);
+			string file = System.IO.Path.Combine(dir, "AI数据大师-历史记录-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".json");
+			System.IO.File.WriteAllText(file, json, new System.Text.UTF8Encoding(false));
+			_status.Text = "✓ 已导出 " + n + " 条历史记录：选「存储到文件」或发给微信/网盘保存";
+			_status.TextColor = Color.FromArgb("#34C759");
+			await Microsoft.Maui.ApplicationModel.DataTransfer.Share.Default.RequestAsync(new Microsoft.Maui.ApplicationModel.DataTransfer.ShareFileRequest
+			{
+				Title = "导出历史记录",
+				File = new Microsoft.Maui.ApplicationModel.DataTransfer.ShareFile(file)
+			});
+		}
+		catch (Exception ex)
+		{
+			_status.Text = "导出失败：" + ex.Message;
+			_status.TextColor = Color.FromArgb("#FF3B30");
+		}
+	}
+
+	/// <summary>导入历史记录备份（.json）：按类型合并，重复/同期已有的跳过，不覆盖现有记录。</summary>
+	private async Task ImportHistoryAsync()
+	{
+		try
+		{
+			Microsoft.Maui.Storage.FileResult pick = await Microsoft.Maui.Storage.FilePicker.Default.PickAsync(new Microsoft.Maui.Storage.PickOptions { PickerTitle = "选择历史记录备份（.json）" });
+			if (pick == null) return;
+			string json;
+			using (System.IO.Stream st = await pick.OpenReadAsync())
+			using (System.IO.StreamReader sr = new System.IO.StreamReader(st, System.Text.Encoding.UTF8))
+				json = await sr.ReadToEndAsync();
+			int added, skipped;
+			string err;
+			bool ok = Zodiac345Store.ImportHistoryJson(json, out added, out skipped, out err);
+			if (!ok)
+			{
+				_status.Text = "导入失败：" + err;
+				_status.TextColor = Color.FromArgb("#FF3B30");
+				await DisplayAlert("导入失败", err + "\n\n请选择用本 App「导出历史记录」生成的 .json 备份文件。", "好");
+				return;
+			}
+			try { ReloadInlineHistory(); } catch { }
+			string msg = "已导入 " + added + " 条历史记录" + (skipped > 0 ? "；跳过 " + skipped + " 条（重复或同期已有）" : "");
+			_status.Text = "✓ " + msg;
+			_status.TextColor = Color.FromArgb("#34C759");
+			await DisplayAlert("导入完成", msg, "好");
+		}
+		catch (Exception ex)
+		{
+			_status.Text = "导入失败：" + ex.Message;
+			_status.TextColor = Color.FromArgb("#FF3B30");
+		}
 	}
 
 	/// <summary>刷新页面内嵌的历史记录：先确保开奖库（含每日六合彩兜底）已就绪，再渲染最新 30 条。</summary>
