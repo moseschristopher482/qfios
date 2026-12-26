@@ -36,6 +36,11 @@ public sealed class AlookBrowserPage : ContentPage
 	private TaskCompletionSource<string> _pickTcs;
 	private bool _grabbing;
 	private CancellationTokenSource _grabCts;
+	private bool _picking;
+	private Grid _pickOverlay;
+
+	/// <summary>页面内链接修复（当前页立即生效；新文档由 MauiProgram 的 WKUserScript 兜底）。</summary>
+	private const string FixBlankLinksJs = @"(function(){try{var b=document.querySelector('base[target]');if(b)b.setAttribute('target','_self');var els=document.querySelectorAll('a[target],form[target],area[target]');for(var i=0;i<els.length;i++){var t=(els[i].getAttribute('target')||'').toLowerCase();if(t==='_blank'||t==='_new'||t==='_top'||t==='_parent')els[i].setAttribute('target','_self');}try{window.open=function(u){if(u){try{window.location.href=u;}catch(e){}}return window;};}catch(e){}document.addEventListener('click',function(ev){var a=ev.target;while(a&&a.tagName&&a.tagName!=='A')a=a.parentElement;if(a&&a.target&&a.target!=='_self')a.setAttribute('target','_self');},true);}catch(e){}})();";
 
 	public AlookBrowserPage()
 	{
@@ -131,6 +136,7 @@ public sealed class AlookBrowserPage : ContentPage
 		_web.Navigated += delegate (object s, WebNavigatedEventArgs e)
 		{
 			try { FinishLoading(); } catch { }
+			try { _ = _web.EvaluateJavaScriptAsync(FixBlankLinksJs); } catch { }
 			try
 			{
 				if (!string.IsNullOrEmpty(e.Url) && e.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
@@ -148,6 +154,9 @@ public sealed class AlookBrowserPage : ContentPage
 	protected override void OnDisappearing()
 	{
 		try { _barCts?.Cancel(); _loadBar.IsVisible = false; } catch { }
+		// 切走时若类型选择框还开着：取消并移除，防止回来后被透明遮罩挡住点不动
+		try { if (_pickTcs != null) _pickTcs.TrySetResult(null); } catch { }
+		try { if (_pickOverlay != null) { _root?.Children.Remove(_pickOverlay); _pickOverlay = null; } } catch { }
 		base.OnDisappearing();
 	}
 
@@ -281,9 +290,15 @@ public sealed class AlookBrowserPage : ContentPage
 		if (kinds.Count == 0)
 			foreach (string k in new[] { "三肖", "四肖", "五肖" }) kinds.Add(k);
 
+		if (_pickTcs != null) return null;   // 已有选择框开着，防止双重点击叠出多个遮罩
 		_pickTcs = new TaskCompletionSource<string>();
 		if (_root == null) return null;
 		Grid overlay = new Grid { BackgroundColor = Color.FromArgb("#99000000") };
+		// 关键：要盖满整页（默认只落在第 0 行 → 卡片按钮超出遮罩范围点不到）
+		Grid.SetRowSpan(overlay, 5);
+		Grid.SetColumnSpan(overlay, 1);
+		overlay.ZIndex = 200;
+		_pickOverlay = overlay;
 		Border card = new Border
 		{
 			BackgroundColor = Colors.White,
@@ -333,6 +348,7 @@ public sealed class AlookBrowserPage : ContentPage
 		string result = null;
 		try { result = await _pickTcs.Task; } catch { }
 		try { _root.Children.Remove(overlay); } catch { }
+		if (ReferenceEquals(_pickOverlay, overlay)) _pickOverlay = null;
 		_pickTcs = null;
 		return result;
 	}
@@ -375,7 +391,11 @@ public sealed class AlookBrowserPage : ContentPage
 			}
 
 			// 1) 弹出完整的类型选择列表（App 内滚动列表，不会像系统 ActionSheet 那样显示不全）
-			string pick = await PickKindAsync();
+			if (_picking || _pickTcs != null) return;   // 正在选类型时重复点「抓取当前页」不叠加弹层
+			_picking = true;
+			string pick;
+			try { pick = await PickKindAsync(); }
+			finally { _picking = false; }
 			if (pick == null) return;
 			string kind = pick;
 			if (pick == "__new__")
