@@ -312,7 +312,8 @@ public sealed class ScrapeRule
 				Kind = "平特一尾",
 				Url = "https://aa.5705755.com/Article/ar_list/id/10/p/{page}.html",
 				ListMaxPages = 4,
-				ListPattern = @"<a[^>]*href=""(?<url>/Article/ar_content/id/\d+/tid/\d+\.html)""[^>]*>(?<title>[^<]*平特[^<]*尾[^<]*)</a>",
+				// 用户要求：只要「平特一尾」（含单尾写法 平特尾/平特中一尾）；平特两尾/三尾/四尾/五尾不要
+				ListPattern = @"<a[^>]*href=""(?<url>/Article/ar_content/id/\d+/tid/\d+\.html)""[^>]*>(?<title>[^<]*(?:平特一尾|平特尾|平特中一尾)[^<]*)</a>",
 				ItemPattern = @"(?<period>\d{3})期[^\n]*?平特[^\n]*?尾[^\n]*?[：:]\s*【\s*(?<value>[^】]*?尾[^】]*?)\s*】",
 				SourceName = "平特一尾（跑狗/平肖平码）",
 				StatsTitle = "平特尾：每期每人 1~6 个尾数",
