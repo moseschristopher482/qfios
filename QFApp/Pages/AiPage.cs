@@ -65,6 +65,8 @@ public class AiPage : ContentPage
 
 	private readonly Entry _key = new Entry { Placeholder = "sk-…（DeepSeek API Key，只存在本机）", IsPassword = true, FontSize = 12 };
 	private readonly Label _aiModeLabel = new Label { FontSize = 11, TextColor = SubColor, Margin = new Thickness(2, 0, 0, 0) };
+	/// <summary>AI 页顶部「当前彩种」条：跟主页选中的彩种联动，一眼看出 AI 读的是哪个彩种。</summary>
+	private readonly Label _drawTypeBanner = new Label { Text = "", FontSize = 12.5, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1B3A8B"), BackgroundColor = Color.FromArgb("#EAF1FF"), Padding = new Thickness(9, 5), Margin = new Thickness(0, 3, 0, 1), LineBreakMode = LineBreakMode.TailTruncation };
 	private readonly Entry _model = new Entry { Text = "deepseek-chat", FontSize = 12 };
 	private readonly Entry _base = new Entry { Text = "https://api.deepseek.com", FontSize = 12 };
 	// 视觉模型（可选）：填了就能直接发图，不必靠 OCR
@@ -517,6 +519,9 @@ public class AiPage : ContentPage
 		Grid.SetColumnSpan(grabData, 2);
 		// 插在标题正下方（不写死索引：上面多了工具条，索引会变）
 		root.Children.Insert(root.Children.IndexOf(titleLabel) + 1, modelRow);
+		// 当前彩种条：主页选哪个彩种就显示哪个；AI 读的也是这个彩种最近 20 期
+		RefreshDrawTypeBanner();
+		root.Children.Insert(root.Children.IndexOf(titleLabel) + 1, _drawTypeBanner);
 
 		Border logBox = new Border
 		{
@@ -1315,6 +1320,7 @@ public class AiPage : ContentPage
 
 	private async Task SendAsync()
 	{
+		try { RefreshDrawTypeBanner(); } catch { }   // 发送前再同步一次当前彩种
 		try
 		{
 			await SendCoreAsync();
@@ -3397,11 +3403,27 @@ public class AiPage : ContentPage
 		}
 	}
 
+	/// <summary>刷新 AI 页「当前彩种」条（与主页当前彩种联动）。</summary>
+	private void RefreshDrawTypeBanner()
+	{
+		try
+		{
+			QFApp.Services.DrawType t = DrawRepo.Cur;
+			string name = t != null && !string.IsNullOrEmpty(t.Name) ? t.Name : "未选择";
+			_drawTypeBanner.Text = "🎯 当前彩种：" + name + "　｜　AI 只读这个彩种最近 20 期开奖（在主页切换彩种后自动跟随）";
+		}
+		catch
+		{
+			try { _drawTypeBanner.Text = "🎯 当前彩种：未知（到主页选择彩种）"; } catch { }
+		}
+	}
+
 	protected override void OnAppearing()
 	{
 		try { App.LogNote("AI页 OnAppearing 开始"); } catch { }
 		// 用户要求：AI 窗口接上主页选中的彩种 —— 每次进页面都确保开奖库是当前彩种
 		try { _ = DrawStore.LoadAsync(false); } catch { }
+		try { RefreshDrawTypeBanner(); } catch { }   // 当前彩种条同步（主页切了彩种，进 AI 页立刻显示）
 		// 基类调用也要兜：iOS 上 OnAppearing 里抛异常是「整页闪退」的经典触发点，
 		// 而且 MAUI 自己的 async void 包装会把异常直接抛到未处理异常里。
 		try
