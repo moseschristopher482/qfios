@@ -557,6 +557,9 @@ public static class Zodiac345Store
 	}
 
 	/// <summary>导入历史记录备份（JSON 导出文件）：按类型写回；重复/同期已有的跳过，不覆盖现有。</summary>
+	/// <summary>最近一次导入涉及的类型（按出现顺序；导入后界面据此切到对应类型展示）。</summary>
+	public static List<string> LastImportKinds = new List<string>();
+
 	public static bool ImportHistoryJson(string json, out int added, out int skipped, out string error)
 	{
 		added = 0; skipped = 0; error = "";
@@ -642,6 +645,7 @@ public static class Zodiac345Store
 		added = 0;
 		skipped = 0;
 		error = "";
+		try { LastImportKinds = new List<string>(); } catch { }
 		try
 		{
 			if (entries == null || entries.Count == 0) { error = "备份文件里没有历史记录"; return false; }
@@ -653,6 +657,7 @@ public static class Zodiac345Store
 				if (it == null || string.IsNullOrWhiteSpace(it.Text)) { skipped++; continue; }
 				string kind = (it.Kind ?? "").Trim();
 				if (kind.Length == 0) kind = "三肖";
+				try { if (!LastImportKinds.Contains(kind)) LastImportKinds.Add(kind); } catch { }
 				HashSet<string> fset;
 				HashSet<int> pset;
 				if (!fps.TryGetValue(kind, out fset))

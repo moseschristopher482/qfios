@@ -388,6 +388,21 @@ public class Zodiac345Page : ContentPage
 			}
 		}
 		catch { }
+		// 已有历史存档的类型也列出来（导入的备份里可能有当前没有抓取源的类型；不列出来就切不过去、看不到）
+		try
+		{
+			string histRoot = System.IO.Path.Combine(XyDirs.Root, "自定义统计");
+			if (System.IO.Directory.Exists(histRoot))
+			{
+				foreach (string d in System.IO.Directory.GetDirectories(histRoot))
+				{
+					string hk = CleanKind(System.IO.Path.GetFileName(d));
+					if (hk.Length == 0 || hk == "一肖") continue;
+					if (!kinds.Contains(hk)) kinds.Add(hk);
+				}
+			}
+		}
+		catch { }
 		// 长按删除过的类型不再显示；若抓取源里重新加了同类型的来源则自动恢复
 		try
 		{
@@ -788,8 +803,29 @@ public class Zodiac345Page : ContentPage
 				await DisplayAlert("导入失败", err + "\n\n请选择 .json 导出备份（文件管理器 → 历史记录备份）或 历史记录_自动备份_*.txt（文件管理器 → 历史记录自动备份）。", "好");
 				return;
 			}
+			// 导入后可能不是当前类型：刷新类型条；当前类型里没有导入的记录就自动切到第一个导入类型，立刻能看到
+			List<string> kinds = new List<string>();
+			try { kinds = Zodiac345Store.LastImportKinds ?? new List<string>(); } catch { }
+			string target = CurrentKind;
+			if (kinds.Count > 0 && !kinds.Contains(target)) target = kinds[0];
+			try { RefreshModeList(); } catch { }
+			try
+			{
+				int idx = _modeKinds.IndexOf(target);
+				if (idx >= 0 && idx != _mode.SelectedIndex)
+				{
+					_mode.SelectedIndex = idx;
+					RebuildModeChips();
+					ApplyMode();
+				}
+				else ApplyMode();
+			}
+			catch { }
 			try { ReloadInlineHistory(); } catch { }
-			string msg = "已导入 " + added + " 条历史记录" + (skipped > 0 ? "；跳过 " + skipped + " 条（重复或同期已有）" : "");
+			string kindText = kinds.Count > 0 ? "（类型：" + string.Join("、", kinds) + "）" : "";
+			string msg = added > 0
+				? "已导入 " + added + " 条历史记录" + kindText + (skipped > 0 ? "；跳过 " + skipped + " 条（重复或同期已有）" : "")
+				: "没有新增记录：这 " + skipped + " 条已存在" + (kinds.Count > 0 ? "（类型：" + string.Join("、", kinds) + "）" : "") + "，已切到对应类型显示";
 			_status.Text = "✓ " + msg;
 			_status.TextColor = Color.FromArgb("#34C759");
 			await DisplayAlert("导入完成", msg, "好");
