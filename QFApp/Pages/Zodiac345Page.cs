@@ -775,17 +775,17 @@ public class Zodiac345Page : ContentPage
 		try
 		{
 			// 用户要求：从 App 自带文件管理器里选备份（默认打开 历史记录备份 文件夹；也可返回上级选其它 .json）
-			string pickPath = await FilesPage.PickAsync(this, "选择历史记录备份", ".json", "历史记录备份");
+			string pickPath = await FilesPage.PickAsync(this, "选择历史记录备份（.json / 自动备份 .txt）", ".json|.txt", "");
 			if (string.IsNullOrEmpty(pickPath)) return;
 			string json = System.IO.File.ReadAllText(pickPath, System.Text.Encoding.UTF8);
 			int added, skipped;
 			string err;
-			bool ok = Zodiac345Store.ImportHistoryJson(json, out added, out skipped, out err);
+			bool ok = Zodiac345Store.ImportHistoryText(json, out added, out skipped, out err);
 			if (!ok)
 			{
 				_status.Text = "导入失败：" + err;
 				_status.TextColor = Color.FromArgb("#FF3B30");
-				await DisplayAlert("导入失败", err + "\n\n请选择用本 App「导出历史记录」生成的 .json 备份文件（在 App 文件管理器 → 历史记录备份 里）。", "好");
+				await DisplayAlert("导入失败", err + "\n\n请选择 .json 导出备份（文件管理器 → 历史记录备份）或 历史记录_自动备份_*.txt（文件管理器 → 历史记录自动备份）。", "好");
 				return;
 			}
 			try { ReloadInlineHistory(); } catch { }

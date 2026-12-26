@@ -556,12 +556,10 @@ public static class Zodiac345Store
 		}
 	}
 
-	/// <summary>导入历史记录备份：按类型写回 XY\自定义统计\&lt;类型&gt;\；内容指纹重复、或同类型同期已有（内容不同）的跳过，不覆盖现有记录。</summary>
+	/// <summary>导入历史记录备份（JSON 导出文件）：按类型写回；重复/同期已有的跳过，不覆盖现有。</summary>
 	public static bool ImportHistoryJson(string json, out int added, out int skipped, out string error)
 	{
-		added = 0;
-		skipped = 0;
-		error = "";
+		added = 0; skipped = 0; error = "";
 		try
 		{
 			if (string.IsNullOrWhiteSpace(json)) { error = "文件是空的"; return false; }
@@ -572,10 +570,85 @@ public static class Zodiac345Store
 			}
 			catch (Exception ex) { error = "不是有效的历史记录备份文件（" + ex.Message + "）"; return false; }
 			if (file == null || file.Entries == null || file.Entries.Count == 0) { error = "备份文件里没有历史记录"; return false; }
+			return ImportHistoryEntries(file.Entries, out added, out skipped, out error);
+		}
+		catch (Exception ex) { error = ex.Message; return false; }
+	}
+
+	/// <summary>
+	/// 导入历史记录：自动识别 .json（导出文件）或 .txt（XY\历史记录自动备份\历史记录_自动备份_YYYY-MM-DD.txt 自动备份）。
+	/// 按类型合并；重复内容/同类型同期已有的跳过，不覆盖现有记录。
+	/// </summary>
+	public static bool ImportHistoryText(string text, out int added, out int skipped, out string error)
+	{
+		added = 0; skipped = 0; error = "";
+		try
+		{
+			if (string.IsNullOrWhiteSpace(text)) { error = "文件是空的"; return false; }
+			string t = text.TrimStart('\uFEFF', ' ', '\r', '\n', '\t');
+			if (t.StartsWith("{", StringComparison.Ordinal)) return ImportHistoryJson(text, out added, out skipped, out error);
+			List<HistoryExportEntry> list = ParseAutoBackupTxt(text);
+			if (list.Count == 0)
+			{
+				error = "不是有效的历史记录备份（支持 .json 导出文件，或 历史记录_自动备份_*.txt 自动备份）";
+				return false;
+			}
+			return ImportHistoryEntries(list, out added, out skipped, out error);
+		}
+		catch (Exception ex) { error = ex.Message; return false; }
+	}
+
+	/// <summary>解析自动备份 TXT：每条「类型=xxx / 期号=xxx / ---- / 正文」，多条连写；也兼容旧版单类型文件。</summary>
+	private static List<HistoryExportEntry> ParseAutoBackupTxt(string text)
+	{
+		List<HistoryExportEntry> list = new List<HistoryExportEntry>();
+		if (string.IsNullOrEmpty(text)) return list;
+		string curKind = "", curQi = "";
+		bool inBody = false;
+		StringBuilder body = new StringBuilder();
+		Action flush = delegate
+		{
+			string bt = body.ToString().Trim();
+			if (bt.Length > 0 && (curKind.Length > 0 || curQi.Length > 0))
+				list.Add(new HistoryExportEntry { Kind = curKind, Qi = curQi, Type = curKind, Text = bt, Star = -1, SavedAt = "" });
+			body.Clear();
+		};
+		foreach (string raw0 in text.Replace("\r", "").Split('\n'))
+		{
+			string line = raw0 ?? "";
+			string trimmed = line.Trim();
+			if (!inBody)
+			{
+				if (trimmed.StartsWith("类型=", StringComparison.Ordinal)) curKind = trimmed.Substring(3).Trim();
+				else if (trimmed.StartsWith("期号=", StringComparison.Ordinal)) curQi = trimmed.Substring(3).Trim();
+				else if (trimmed == "----") { inBody = true; body.Clear(); }
+				continue;
+			}
+			// 正文里遇到下一条的「类型=」→ 收尾并切到下一条
+			if (trimmed.StartsWith("类型=", StringComparison.Ordinal) && body.Length > 0)
+			{
+				flush();
+				curKind = trimmed.Substring(3).Trim(); curQi = ""; inBody = false;
+				continue;
+			}
+			body.Append(line).Append('\n');
+		}
+		flush();
+		return list;
+	}
+
+	private static bool ImportHistoryEntries(List<HistoryExportEntry> entries, out int added, out int skipped, out string error)
+	{
+		added = 0;
+		skipped = 0;
+		error = "";
+		try
+		{
+			if (entries == null || entries.Count == 0) { error = "备份文件里没有历史记录"; return false; }
 			Dictionary<string, HashSet<string>> fps = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
 			Dictionary<string, HashSet<int>> periods = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
 			string root = Path.Combine(XyDirs.Root, "自定义统计");
-			foreach (HistoryExportEntry it in file.Entries)
+			foreach (HistoryExportEntry it in entries)
 			{
 				if (it == null || string.IsNullOrWhiteSpace(it.Text)) { skipped++; continue; }
 				string kind = (it.Kind ?? "").Trim();
