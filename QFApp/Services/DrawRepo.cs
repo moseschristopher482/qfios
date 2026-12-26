@@ -94,16 +94,6 @@ public static class DrawRepo
 			IsCcPw = true,
 			AutoRefreshSeconds = 270,
 		},
-		// 用户要求加回：CC5分彩（cc5，CC 源 CBCC5SSC，5 分钟一期，每期 5 个数字）
-		new DrawType
-		{
-			Name = "CC5分彩",
-			Asset = "qf/q00022.txt",
-			FetchUrl = "https://cccpw.cc/api/result?cbid=CBCC5SSC&page=1",
-			IsCcPw = true,
-			IsSsc = true,
-			AutoRefreshSeconds = 270,
-		},
 		// 用户要求加回：台湾宾果六合彩（宾果，CC 源 CBBINGOHK，5 分钟一期，9 位官网期号）
 		new DrawType
 		{
