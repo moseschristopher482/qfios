@@ -1621,6 +1621,20 @@ public class AiPage : ContentPage
 				c.LatestDraw = DrawText.Period(latest) + "期 " + AiKnowledge.BallsText(latest)
 					+ (string.IsNullOrEmpty(latest.Date) ? "" : "（" + latest.Date + "）");
 			}
+			// 预测用：当前彩种最近 20 期（只取当前彩种，切了彩种就是新彩种的数据）
+			try
+			{
+				int take = Math.Min(20, DrawStore.Rows.Count);
+				System.Text.StringBuilder rb = new System.Text.StringBuilder();
+				for (int i = DrawStore.Rows.Count - take; i < DrawStore.Rows.Count; i++)
+				{
+					Draw rd = DrawStore.Rows[i];
+					if (rd == null) continue;
+					rb.Append(rd.Date).Append(' ').Append(DrawText.Period(rd)).Append("期 ").Append(AiKnowledge.BallsText(rd)).Append('\n');
+				}
+				if (rb.Length > 0) c.RecentDraws = rb.ToString().TrimEnd();
+			}
+			catch { }
 		}
 		catch
 		{
@@ -2237,11 +2251,13 @@ public class AiPage : ContentPage
 				StringBuilder sb = new StringBuilder();
 				QFApp.Services.DrawType t = DrawRepo.Cur;
 				sb.Append("彩种：").Append(t.Name).Append("，共 ").Append(rows.Count).Append(" 期。最近 ").Append(count).Append(" 期：\n");
+				bool isSsc = t != null && t.IsSsc;
 				for (int i = Math.Max(0, rows.Count - count); i < rows.Count; i++)
 				{
 					Draw d = rows[i];
-					sb.Append(d.Date).Append(' ').Append(d.Period.ToString("000")).Append(' ');
-					for (int k = 0; k < 7; k++) sb.Append(d.Balls[k].ToString("00")).Append(' ');
+					// 期号按彩种口径显示（12/9/8 位）；号码按实际个数（CC5 5 个数字、六合彩 7 个、快乐8 20 个），不写死 7 个
+					sb.Append(d.Date).Append(' ').Append(DrawText.Period(d)).Append("期 ").Append(AiKnowledge.BallsText(d));
+					if (isSsc) sb.Append("（5个数字：万千百十个，没有特码）");
 					sb.Append('\n');
 				}
 				return sb.ToString();
@@ -3163,8 +3179,10 @@ public class AiPage : ContentPage
 			+ "不确定就直说不知道，不要编造来历、数字或结论。";
 		try
 		{
-			sys += "【当前彩种】" + (DrawRepo.Cur != null ? DrawRepo.Cur.Name : "未知")
-				+ "（问到别的彩种就提醒用户回首页切换，不要拿当前数据硬套）。";
+			QFApp.Services.DrawType dt = DrawRepo.Cur;
+			sys += "【当前彩种】" + (dt != null ? dt.Name : "未知")
+				+ (dt != null && dt.IsSsc ? "（时时彩：每期5个0~9数字，无特码/生肖；预测按5位数字给候选）" : "（六合彩：6平码+1特码01~49；可预测特码/生肖/尾数）")
+				+ "；问到别的彩种就提醒用户回首页切换，不要拿当前数据硬套。";
 		}
 		catch
 		{
@@ -3544,25 +3562,38 @@ public class AiPage : ContentPage
 			if (m.Success) { int v; if (int.TryParse(m.Groups[1].Value, out v) && v >= 3 && v <= 10) n = v; }
 			if (n > rows.Count) n = rows.Count;
 
+			bool sscMode = DrawRepo.Cur != null && DrawRepo.Cur.IsSsc;
 			StringBuilder sb = new StringBuilder();
 			sb.Append("【本机数据】彩种：").Append(DrawRepo.Cur != null ? DrawRepo.Cur.Name : "")
-			  .Append("，共 ").Append(rows.Count).Append(" 期。下面是最近 ").Append(n).Append(" 期（期号 生肖(按开奖顺序)）：\n");
+			  .Append("，共 ").Append(rows.Count).Append(" 期。下面是最近 ").Append(n).Append(sscMode ? " 期（期号 5个数字：万千百十个）：\n" : " 期（期号 生肖(按开奖顺序)）：\n");
 			for (int i = rows.Count - n; i < rows.Count; i++)
 			{
 				Draw d = rows[i];
 				sb.Append(DrawText.Period(d)).Append("  ");
-				for (int k = 0; k < 7 && k < d.Balls.Length; k++)
+				if (sscMode)
 				{
-					if (k > 0) sb.Append(' ');
-					int z = XyWindow4Core.ValueOf(3, d.Balls[k], ParseYear(d.Date));
-					sb.Append(XyClassValue.AnimalName(z));
+					int bn = d.BallCount > 0 ? d.BallCount : 5;
+					for (int k = 0; k < bn && k < d.Balls.Length; k++)
+					{
+						if (k > 0) sb.Append(' ');
+						sb.Append(d.Balls[k].ToString("00"));
+					}
+				}
+				else
+				{
+					for (int k = 0; k < 7 && k < d.Balls.Length; k++)
+					{
+						if (k > 0) sb.Append(' ');
+						int z = XyWindow4Core.ValueOf(3, d.Balls[k], ParseYear(d.Date));
+						sb.Append(XyClassValue.AnimalName(z));
+					}
 				}
 				sb.Append('\n');
 			}
 
-			// 连肖：最近 n 期里每期都出现过的生肖
-			bool aboutLian = (question ?? "").IndexOf("连肖", StringComparison.Ordinal) >= 0
-				|| (question ?? "").IndexOf("连续", StringComparison.Ordinal) >= 0;
+			// 连肖：最近 n 期里每期都出现过的生肖（时时彩没有生肖，跳过）
+			bool aboutLian = !sscMode && ((question ?? "").IndexOf("连肖", StringComparison.Ordinal) >= 0
+				|| (question ?? "").IndexOf("连续", StringComparison.Ordinal) >= 0);
 			if (aboutLian)
 			{
 				List<HashSet<string>> per = new List<HashSet<string>>();

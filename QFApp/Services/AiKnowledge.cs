@@ -79,7 +79,16 @@ public static class AiKnowledge
 		{
 			QFApp.Services.DrawType t = QFApp.Services.DrawRepo.Cur;
 			if (t != null && !string.IsNullOrEmpty(t.Name))
+			{
 				p += "\n【当前彩种】" + t.Name + "（开奖记录、期号、预测期号、方案/统计都以这个彩种为准；用户问别的彩种时，提醒他回首页切换彩种）。";
+				if (t.IsSsc)
+					p += "\n【玩法口径】当前是时时彩（CC5分彩）：每期 5 个 0~9 数字（万/千/百/十/个位），没有特码、生肖、波色、49 码。预测请按 5 个位置分别给 0~9 候选，或和值/大小单双/跨度等；不要套用六合彩术语，也不要用 nq 的「预测下一期」（那是六合彩模型）。";
+				else if (t.IsKl8 || t.Name.Contains("快乐8"))
+					p += "\n【玩法口径】当前是快乐8类：每期 20 个号码（01~80），没有特码/生肖；预测按 20 码走势给候选。";
+				else
+					p += "\n【玩法口径】当前是六合彩（7 个号码：6 平码 + 1 特码，01~49）；预测可给特码、生肖、尾数、波色、平特等。";
+				p += "\n【预测做法】用户要预测时：只读【当前彩种】的最近开奖（用上下文里的「最近开奖」或 draw_data），基于真实走势给候选+简短理由；不要混用其它彩种；不要承诺必中。";
+			}
 		}
 		catch { }
 		return p;
@@ -171,6 +180,8 @@ public static class AiKnowledge
 		public string RecentResult;
 		/// <summary>开奖库最新一期，如「338期 02 22 19 09 46 40 特42」。</summary>
 		public string LatestDraw;
+		/// <summary>当前彩种最近 N 期开奖（预测用；日期 期号 号码）。</summary>
+		public string RecentDraws;
 		/// <summary>当前（或最近执行过的）nq 脚本前 30 行。</summary>
 		public string NqScript;
 		/// <summary>最近一次 nq 执行结果摘要。</summary>
@@ -200,6 +211,7 @@ public static class AiKnowledge
 		Put(o, "目标期", c != null ? c.TargetPeriod : null);
 		Put(o, "最近结果摘要", c != null ? c.RecentResult : null);
 		Put(o, "开奖库最新", c != null ? c.LatestDraw : null);
+		Put(o, "最近开奖", c != null ? c.RecentDraws : null);
 		Put(o, "当前nq脚本", c != null ? c.NqScript : null);
 		Put(o, "最近nq结果", c != null ? c.NqResult : null);
 		Put(o, "彩种", c != null ? c.DrawType : null);
@@ -350,7 +362,8 @@ public static class AiKnowledge
 		StringBuilder sb = new StringBuilder();
 		for (int i = 0; i < n; i++)
 		{
-			if (i == n - 1 && n >= 3) sb.Append("特");
+			// 只有六合彩（7 个球）第 7 个才叫特码；CC5分彩（5 个数字）没有特码，快乐8（20 个）也没有
+			if (n == 7 && i == 6) sb.Append("特");
 			sb.Append(d.Balls[i].ToString("00"));
 			if (i < n - 1) sb.Append(' ');
 		}
@@ -371,6 +384,17 @@ public static class AiKnowledge
 		if (d == null) return null;
 		int y;
 		int.TryParse(YearOf(d), out y);
+		// 5 分钟彩种（澳门5分/CC5/宾果/CC六合）按各彩种自己口径算下一期：期号显示 12 位/9 位/8 位，不能直接 +1
+		try
+		{
+			QFApp.Services.DrawType dt = QFApp.Services.DrawRepo.Cur;
+			if (dt != null && dt.IsCcPw)
+			{
+				string np = QFApp.Services.DrawText.NextPeriod(d);
+				if (!string.IsNullOrEmpty(np)) return (y > 1900 ? y + "-" : "") + np;
+			}
+		}
+		catch { }
 		int p = d.Period + 1;
 		if (p > 366 && y > 1900)
 		{
