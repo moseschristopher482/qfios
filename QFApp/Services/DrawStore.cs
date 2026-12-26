@@ -523,15 +523,17 @@ public static class DrawStore
 			if (line.Length < 12) continue;
 			// 兼容两种格式：逗号 CSV（网站/内置）和空格分隔（桌面版 开奖数据\新澳门记录.txt）
 			string[] parts = line.Replace(',', ' ').Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-			if (parts.Length < 9) continue;
+			if (parts.Length < 7) continue;
 			int period;
 			// 期号兼容两种写法：App/仓库的「342」和网站导出格式的「{0342期}」
 			if (!int.TryParse(Digits(parts[1]), out period) || period <= 0) continue;
 			Draw d = new Draw();
 			d.Date = parts[0];
 			d.Period = period;
-			int cnt = Math.Min(20, parts.Length - 2);
-			if (cnt > 7) cnt = 20;               // 快乐8
+			int nballs = parts.Length - 2;
+			int cnt;
+			if (nballs > 7) cnt = 20;             // 快乐8
+			else if (nballs == 5) cnt = 5;        // 时时彩（CC5分彩）：5 个数字
 			else cnt = 7;                         // 六合彩
 			d.BallCount = cnt;
 			bool ok = true;

@@ -18,6 +18,7 @@ public sealed class DrawType
 	public bool IsCcPw;                // CC彩票网 JSON 接口
 	public bool IsBingo;               // 台湾宾果六合彩：期号直接用官网 officialissue（9位，递增），不按日期+场次拼
 	public bool IsCc6;                 // CC六合彩：期号直接用官网 officialissue（8位日期 20261222），下期=次日
+	public bool IsSsc;                 // 时时彩（CC5分彩）：每期 5 个数字（0~9），没有特码
 	/// <summary>自动更新间隔（秒），0 = 不自动。5 分钟一期的彩种填 60。</summary>
 	public int AutoRefreshSeconds;
 
@@ -83,6 +84,35 @@ public static class DrawRepo
 			Asset = "qf/q00018.txt",
 			Remote = "https://raw.githubusercontent.com/xiaobosjds/qfios-dl/main/q00018.txt",
 			FetchUrl = "https://wuweicb9.com/kj/CBTWHK1.txt",
+		},
+		// 用户要求加回：澳门5分（澳5，CC 源 CBMO5HK，5 分钟一期，12 位显示期号，库里存 7 位）
+		new DrawType
+		{
+			Name = "澳门5分六合彩",
+			Asset = "qf/q00020.txt",
+			FetchUrl = "https://cccpw.cc/api/result?cbid=CBMO5HK&page=1",
+			IsCcPw = true,
+			AutoRefreshSeconds = 270,
+		},
+		// 用户要求加回：CC5分彩（cc5，CC 源 CBCC5SSC，5 分钟一期，每期 5 个数字）
+		new DrawType
+		{
+			Name = "CC5分彩",
+			Asset = "qf/q00022.txt",
+			FetchUrl = "https://cccpw.cc/api/result?cbid=CBCC5SSC&page=1",
+			IsCcPw = true,
+			IsSsc = true,
+			AutoRefreshSeconds = 270,
+		},
+		// 用户要求加回：台湾宾果六合彩（宾果，CC 源 CBBINGOHK，5 分钟一期，9 位官网期号）
+		new DrawType
+		{
+			Name = "台湾宾果六合彩",
+			Asset = "qf/q00019.txt",
+			FetchUrl = "https://cccpw.cc/api/result?cbid=CBBINGOHK&page=1",
+			IsCcPw = true,
+			IsBingo = true,
+			AutoRefreshSeconds = 270,
 		},
 
 	};
@@ -230,15 +260,16 @@ public static class DrawRepo
 			string line = raw.Trim();
 			if (line.Length < 12) continue;
 			string[] p = line.Replace(',', ' ').Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-			if (p.Length < 9) continue;
+			if (p.Length < 7) continue;
 			if (p[0].Length < 8) continue;
+			int ncol = p.Length >= 9 ? 9 : p.Length;   // CC5分彩只有 5 个数字（7 列）；六合彩 9 列
 			int v;
 			if (!int.TryParse(p[1], out v)) continue;
 			bool ok = true;
-			for (int i = 2; i < 9; i++) if (!int.TryParse(p[i], out v)) { ok = false; break; }
+			for (int i = 2; i < ncol; i++) if (!int.TryParse(p[i], out v)) { ok = false; break; }
 			if (!ok) continue;
 			sb.Append(p[0]).Append(' ').Append(p[1]);
-			for (int i = 2; i < 9; i++) sb.Append(' ').Append(p[i]);
+			for (int i = 2; i < ncol; i++) sb.Append(' ').Append(p[i]);
 			sb.Append('\n');
 		}
 		return sb.ToString();
@@ -261,13 +292,14 @@ public static class DrawRepo
 				string line = raw.Trim();
 				if (line.Length == 0) continue;
 				string[] p = line.Replace(',', ' ').Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-				if (p.Length < 9) continue;
+				if (p.Length < 7) continue;
 				string per = p[1];
 				bool digits = per.Length > 0;
 				for (int i = 0; i < per.Length; i++) if (per[i] < '0' || per[i] > '9') { digits = false; break; }
 				if (!digits || per.Length != wantLen) continue;
+				int ncol = p.Length >= 9 ? 9 : p.Length;   // CC5分彩 5 个数字（7 列）；六合彩 7 个（9 列）
 				sb.Append(p[0]).Append(' ').Append(per);
-				for (int i = 2; i < 9; i++) sb.Append(' ').Append(p[i]);
+				for (int i = 2; i < ncol; i++) sb.Append(' ').Append(p[i]);
 				sb.Append('\n');
 			}
 			return sb.Length > 0 ? sb.ToString() : text;
@@ -363,7 +395,7 @@ public static class DrawRepo
 			if (line.Length == 0) continue;
 			// 固定取第 2 列（日期 期号 号码…）；5分彩是 7 位期号，旧逻辑只认 3~4 位，会拿球号当新期号，导致包内旧数据覆盖本地新数据
 			string[] f = line.Replace(',', ' ').Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-			if (f.Length < 9) continue;
+			if (f.Length < 7) continue;
 			string d = Digits(f[1]);
 			long v;
 			if (d.Length >= 3 && long.TryParse(d, out v) && v > best) best = v;
@@ -568,7 +600,7 @@ public static class DrawRepo
 		string text = null;
 		try
 		{
-			text = t.IsKl8 ? DrawData.ConvertKl8(raw) : (t.IsCcPw ? DrawData.ConvertCcCpw(raw, t.IsBingo || t.IsCc6) : DrawData.ConvertXinAoMen(raw));
+			text = t.IsKl8 ? DrawData.ConvertKl8(raw) : (t.IsCcPw ? DrawData.ConvertCcCpw(raw, t.IsBingo || t.IsCc6, t.IsSsc) : DrawData.ConvertXinAoMen(raw));
 		}
 		catch
 		{

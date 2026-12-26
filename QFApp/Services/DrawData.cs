@@ -131,7 +131,7 @@ public static class DrawData
 	/// 2026-12-07 实测 1 天 288 期、场次 0001..0288 每天 00:00 归 1，
 	/// 接口字段 issue.issue（20261207）与 createtime 的日期完全一致，
 	/// 所以这里优先用 issue.issue 定日期，createtime 只当后备，避免格式变化时取错日期。</summary>
-	public static string ConvertCcCpw(string json, bool rawIssue = false)
+	public static string ConvertCcCpw(string json, bool rawIssue = false, bool ssc = false)
 	{
 		try
 		{
@@ -184,12 +184,47 @@ public static class DrawData
 					else period = (mo * 100 + dd) * 1000L + sub;
 					System.Text.StringBuilder nums = new();
 					bool ok = true;
-					for (int i = 1; i <= 7; i++)
+					if (ssc)
 					{
-						if (!res.TryGetProperty("ball" + i, out System.Text.Json.JsonElement ball)) { ok = false; break; }
-						int v = ball.GetInt32();
-						if (v <= 0) { ok = false; break; }
-						nums.Append(' ').Append(v.ToString("00"));
+						// 时时彩（CC5分彩）：5 个数字 0~9，没有特码；优先 displayballs，退回 ball1digit..ball5digit
+						int[] five = null;
+						if (res.TryGetProperty("displayballs", out System.Text.Json.JsonElement db) && db.ValueKind == System.Text.Json.JsonValueKind.Array)
+						{
+							System.Collections.Generic.List<int> tmp = new();
+							foreach (System.Text.Json.JsonElement e in db.EnumerateArray())
+							{
+								int v;
+								if (e.ValueKind == System.Text.Json.JsonValueKind.Number) v = e.GetInt32();
+								else if (!int.TryParse(e.GetString() ?? "", out v)) { tmp = null; break; }
+								if (v < 0 || v > 9) { tmp = null; break; }
+								tmp.Add(v);
+							}
+							if (tmp != null && tmp.Count == 5) five = tmp.ToArray();
+						}
+						if (five == null)
+						{
+							five = new int[5];
+							for (int i = 1; i <= 5; i++)
+							{
+								if (!res.TryGetProperty("ball" + i + "digit", out System.Text.Json.JsonElement dg)) { ok = false; break; }
+								int v;
+								if (dg.ValueKind == System.Text.Json.JsonValueKind.Number) v = dg.GetInt32();
+								else if (!int.TryParse(dg.GetString() ?? "", out v)) { ok = false; break; }
+								if (v < 0 || v > 9) { ok = false; break; }
+								five[i - 1] = v;
+							}
+						}
+						if (ok && five != null) foreach (int v in five) nums.Append(' ').Append(v.ToString("00"));
+					}
+					else
+					{
+						for (int i = 1; i <= 7; i++)
+						{
+							if (!res.TryGetProperty("ball" + i, out System.Text.Json.JsonElement ball)) { ok = false; break; }
+							int v = ball.GetInt32();
+							if (v <= 0) { ok = false; break; }
+							nums.Append(' ').Append(v.ToString("00"));
+						}
 					}
 					if (!ok) continue;
 					sb.Append(day).Append(' ').Append(period).Append(nums).Append('\n');
@@ -301,7 +336,7 @@ public static class DrawData
 				string line = line0.Trim();
 				if (line.Length < 8) continue;
 				string[] p = line.Split(' ');
-				if (p.Length < 9) continue;
+				if (p.Length < 7) continue;   // CC5分彩 5 个数字（7 列）；六合彩 9 列
 				string key = p[0] + "|" + p[1];
 				if (!map.ContainsKey(key)) keys.Add(new[] { p[0], p[1] });
 				map[key] = line;

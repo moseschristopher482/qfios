@@ -738,17 +738,29 @@ public class Zodiac345Page : ContentPage
 			string json = Zodiac345Store.ExportHistoryJson(out n, out err);
 			if (!string.IsNullOrEmpty(err)) { _status.Text = "导出失败：" + err; await DisplayAlert("导出失败", err, "好"); return; }
 			if (n <= 0) { _status.Text = "还没有历史记录可导出"; await DisplayAlert("没有历史记录", "当前还没有可导出的历史记录。", "好"); return; }
-			string dir = System.IO.Path.Combine(Microsoft.Maui.Storage.FileSystem.CacheDirectory, "history_export");
+			// 用户要求：导到 App 自带文件管理器（XY\历史记录备份\），「文件」页和 iOS「文件」里都能直接看到
+			string dir = System.IO.Path.Combine(XyDirs.Root, "历史记录备份");
 			System.IO.Directory.CreateDirectory(dir);
-			string file = System.IO.Path.Combine(dir, "AI数据大师-历史记录-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".json");
+			string fileName = "AI数据大师-历史记录-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".json";
+			string file = System.IO.Path.Combine(dir, fileName);
 			System.IO.File.WriteAllText(file, json, new System.Text.UTF8Encoding(false));
-			_status.Text = "✓ 已导出 " + n + " 条历史记录：选「存储到文件」或发给微信/网盘保存";
+			_status.Text = "✓ 已导出 " + n + " 条历史记录 → 文件管理器 → 历史记录备份/" + fileName;
 			_status.TextColor = Color.FromArgb("#34C759");
-			await Microsoft.Maui.ApplicationModel.DataTransfer.Share.Default.RequestAsync(new Microsoft.Maui.ApplicationModel.DataTransfer.ShareFileRequest
+			bool viewFile = await DisplayAlert("已导出历史记录",
+				"已保存到 App 文件管理器：\n历史记录备份/" + fileName + "\n共 " + n + " 条。\n\n可直接在「文件」页查看；也可以再分享到微信/网盘备份。",
+				"去文件查看", "分享到其他App");
+			if (viewFile)
 			{
-				Title = "导出历史记录",
-				File = new Microsoft.Maui.ApplicationModel.DataTransfer.ShareFile(file)
-			});
+				try { await Navigation.PushAsync(new FilesPage()); } catch { }
+			}
+			else
+			{
+				await Microsoft.Maui.ApplicationModel.DataTransfer.Share.Default.RequestAsync(new Microsoft.Maui.ApplicationModel.DataTransfer.ShareFileRequest
+				{
+					Title = "导出历史记录",
+					File = new Microsoft.Maui.ApplicationModel.DataTransfer.ShareFile(file)
+				});
+			}
 		}
 		catch (Exception ex)
 		{
@@ -762,12 +774,10 @@ public class Zodiac345Page : ContentPage
 	{
 		try
 		{
-			Microsoft.Maui.Storage.FileResult pick = await Microsoft.Maui.Storage.FilePicker.Default.PickAsync(new Microsoft.Maui.Storage.PickOptions { PickerTitle = "选择历史记录备份（.json）" });
-			if (pick == null) return;
-			string json;
-			using (System.IO.Stream st = await pick.OpenReadAsync())
-			using (System.IO.StreamReader sr = new System.IO.StreamReader(st, System.Text.Encoding.UTF8))
-				json = await sr.ReadToEndAsync();
+			// 用户要求：从 App 自带文件管理器里选备份（默认打开 历史记录备份 文件夹；也可返回上级选其它 .json）
+			string pickPath = await FilesPage.PickAsync(this, "选择历史记录备份", ".json", "历史记录备份");
+			if (string.IsNullOrEmpty(pickPath)) return;
+			string json = System.IO.File.ReadAllText(pickPath, System.Text.Encoding.UTF8);
 			int added, skipped;
 			string err;
 			bool ok = Zodiac345Store.ImportHistoryJson(json, out added, out skipped, out err);
@@ -775,7 +785,7 @@ public class Zodiac345Page : ContentPage
 			{
 				_status.Text = "导入失败：" + err;
 				_status.TextColor = Color.FromArgb("#FF3B30");
-				await DisplayAlert("导入失败", err + "\n\n请选择用本 App「导出历史记录」生成的 .json 备份文件。", "好");
+				await DisplayAlert("导入失败", err + "\n\n请选择用本 App「导出历史记录」生成的 .json 备份文件（在 App 文件管理器 → 历史记录备份 里）。", "好");
 				return;
 			}
 			try { ReloadInlineHistory(); } catch { }
